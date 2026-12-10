@@ -1,12 +1,16 @@
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import {
   APPLICATION_STATUSES,
   BANDS,
   DECISION_ACTIONS,
+  UNDERWRITER_ROLES,
   DOCUMENT_KINDS,
+  EXTRACTABLE_FIELDS,
+  RESOLUTION_CHOICES,
+  SECTORS,
   findConflicts,
   scoreApplication,
   type ApplicationStatus,
@@ -15,16 +19,18 @@ import {
 import { db } from "./db/client";
 import {
   applications,
+  conflictResolutions,
   decisions,
   documents,
   historicalClaims,
   historicalPolicies,
   type ApplicationRow,
 } from "./db/schema";
-import { factsOf, findComparables, sortByAttention, toCaseDetail, toQueueItem } from "./lib/cases";
+import { factsOf, findComparables, openConflicts, sortByAttention, toCaseDetail, toQueueItem } from "./lib/cases";
 import { extractFacts, extractionProvider } from "./lib/extraction";
 import { renderQuestionnaire } from "./lib/forms";
 import { readStoredFile, resolveStoragePath, safeFilename, saveFile } from "./lib/storage";
+import { seedDemo } from "./seed/seed";
 
 export const router = Router();
 
@@ -63,14 +69,16 @@ router.get("/applications", async (req: Request, res: Response) => {
   if (!filters.success) throw new HttpError(400, "Invalid filters", z.flattenError(filters.error));
   const { band, status, sector, q } = filters.data;
 
-  const [apps, docs] = await Promise.all([
+  const [apps, docs, resolutions] = await Promise.all([
     db.select().from(applications),
     db.select().from(documents),
+    db.select().from(conflictResolutions),
   ]);
   const docsByApp = Map.groupBy(docs, (d) => d.applicationId);
+  const resolutionsByApp = Map.groupBy(resolutions, (r) => r.applicationId);
 
   // 40 rows: score in memory with the shared function, then filter on the computed band.
-  let items = apps.map((a) => toQueueItem(a, docsByApp.get(a.id) ?? []));
+  let items = apps.map((a) => toQueueItem(a, docsByApp.get(a.id) ?? [], resolutionsByApp.get(a.id) ?? []));
   if (band) items = items.filter((i) => i.band === band);
   if (status) items = items.filter((i) => i.status === status);
   if (sector) items = items.filter((i) => i.sector === sector);
@@ -88,11 +96,12 @@ router.get("/applications", async (req: Request, res: Response) => {
 
 router.get("/applications/:id", async (req, res) => {
   const app = await loadApplication(req.params.id);
-  const [docs, decisionRows] = await Promise.all([
+  const [docs, decisionRows, resolutionRows] = await Promise.all([
     db.select().from(documents).where(eq(documents.applicationId, app.id)),
     db.select().from(decisions).where(eq(decisions.applicationId, app.id)),
+    db.select().from(conflictResolutions).where(eq(conflictResolutions.applicationId, app.id)),
   ]);
-  res.json(toCaseDetail(app, docs, decisionRows));
+  res.json(toCaseDetail(app, docs, decisionRows, resolutionRows));
 });
 
 router.get("/applications/:id/comparables", async (req, res) => {
@@ -105,6 +114,141 @@ router.get("/applications/:id/comparables", async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// Demo reset
+
+/**
+ * Put the demo data back. There is no auth, so this is off in production unless
+ * DEMO_RESET=on, and DEMO_RESET=off turns it off anywhere.
+ */
+function demoResetEnabled(): boolean {
+  const flag = process.env.DEMO_RESET;
+  if (flag === "off") return false;
+  return flag === "on" || process.env.NODE_ENV !== "production";
+}
+
+let resetting = false;
+
+router.post("/demo/reset", async (_req, res) => {
+  if (!demoResetEnabled()) throw new HttpError(403, "Demo reset is turned off on this server");
+  if (resetting) throw new HttpError(409, "A reset is already running");
+  resetting = true;
+  try {
+    const summary = await seedDemo();
+    res.json(summary);
+  } finally {
+    resetting = false;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Conflict resolution
+
+const DOC_NAME: Record<(typeof DOCUMENT_KINDS)[number], string> = {
+  proposal: "proposal form",
+  questionnaire: "security questionnaire",
+};
+
+/**
+ * Why this case cannot be approved yet, if anything: a missing document (you cannot
+ * underwrite without the proposal form and questionnaire) or an unresolved conflict.
+ */
+async function approvalBlocker(app: ApplicationRow): Promise<string | null> {
+  const [docs, resolutions] = await Promise.all([
+    db.select().from(documents).where(eq(documents.applicationId, app.id)),
+    db.select().from(conflictResolutions).where(eq(conflictResolutions.applicationId, app.id)),
+  ]);
+  const missing = DOCUMENT_KINDS.filter((k) => !docs.some((d) => d.kind === k));
+  if (missing.length > 0) return `Upload the ${missing.map((k) => DOC_NAME[k]).join(" and ")} before approving`;
+  const open = docs.reduce((n, d) => n + openConflicts(d, app, resolutions).length, 0);
+  if (open > 0) return `Resolve ${open} document conflict${open === 1 ? "" : "s"} before approving`;
+  return null;
+}
+
+const resolveBody = z.object({
+  documentId: z.number().int().positive(),
+  field: z.enum(EXTRACTABLE_FIELDS),
+  choice: z.enum(RESOLUTION_CHOICES),
+  note: z.string().trim().max(500).optional(),
+  resolvedBy: z.string().trim().min(1).max(80),
+});
+
+const BOOLEAN_FIELDS = new Set(["mfa", "backupsTested", "certified"]);
+const STRING_FIELDS = new Set(["company", "sector"]);
+
+/** The document's value, checked so it can be written to the application. */
+function documentValueFor(field: string, value: unknown): string | number | boolean {
+  if (BOOLEAN_FIELDS.has(field)) {
+    if (typeof value === "boolean") return value;
+  } else if (STRING_FIELDS.has(field)) {
+    if (typeof value === "string" && value.trim()) {
+      if (field === "sector" && !SECTORS.includes(value as (typeof SECTORS)[number])) {
+        throw new HttpError(422, `"${value}" is not a sector we price; keep the form value or decline`);
+      }
+      return value.trim();
+    }
+  } else if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return Math.round(value);
+  }
+  throw new HttpError(422, "The document's value cannot be used for this field");
+}
+
+/**
+ * Settle one form/document disagreement. Taking the document's value updates
+ * the application, so the score and price move with it; either way the call is
+ * recorded with who made it and what it did to the price.
+ */
+router.post("/applications/:id/conflicts/resolve", async (req, res) => {
+  const body = resolveBody.safeParse(req.body);
+  if (!body.success) throw new HttpError(400, "Invalid resolution", z.flattenError(body.error));
+  const { documentId, field, choice, note, resolvedBy } = body.data;
+  const { id: appId } = await loadApplication(req.params.id);
+
+  const row = await db.transaction(async (tx) => {
+    // Lock the case so two underwriters cannot settle the same conflict differently.
+    const [app] = await tx.select().from(applications).where(eq(applications.id, appId)).for("update");
+    if (!app) throw new HttpError(404, "Application not found");
+    if (!DECIDABLE.includes(app.status)) throw new HttpError(409, `This case is already ${app.status}`);
+
+    const [doc] = await tx
+      .select()
+      .from(documents)
+      .where(and(eq(documents.id, documentId), eq(documents.applicationId, app.id)));
+    if (!doc) throw new HttpError(404, "Document not found on this case");
+    const resolutions = await tx.select().from(conflictResolutions).where(eq(conflictResolutions.applicationId, app.id));
+    const conflict = openConflicts(doc, app, resolutions).find((c) => c.field === field);
+    if (!conflict) throw new HttpError(409, "This conflict is already resolved");
+
+    const before = scoreApplication(factsOf(app));
+    let after = before;
+    if (choice === "document") {
+      const value = documentValueFor(field, conflict.documentValue);
+      const [updated] = await tx.update(applications).set({ [field]: value }).where(eq(applications.id, app.id)).returning();
+      after = scoreApplication(factsOf(updated));
+    }
+
+    const [inserted] = await tx
+      .insert(conflictResolutions)
+      .values({
+        applicationId: app.id,
+        documentId: doc.id,
+        field,
+        choice,
+        formValue: conflict.formValue,
+        documentValue: conflict.documentValue,
+        note: note || null,
+        scoreBefore: before.score,
+        scoreAfter: after.score,
+        premiumBefore: before.premium,
+        premiumAfter: after.premium,
+        resolvedBy,
+      })
+      .returning();
+    return inserted;
+  });
+  res.status(201).json(row);
+});
+
+// ---------------------------------------------------------------------------
 // Decisions
 
 const decisionBody = z
@@ -113,6 +257,8 @@ const decisionBody = z
     reason: z.string().trim().max(2000).optional(),
     adjustedPremium: z.number().int().positive().max(10_000_000).optional(),
     decidedBy: z.string().trim().min(1).max(80),
+    // No auth in this practice project: the role is what the browser claims.
+    decidedRole: z.enum(UNDERWRITER_ROLES).default("underwriter"),
   })
   .superRefine((body, ctx) => {
     if ((body.action === "adjust" || body.action === "decline") && (body.reason ?? "").length < 5) {
@@ -141,7 +287,15 @@ router.post("/applications/:id/decision", async (req, res) => {
     throw new HttpError(409, `This case is already ${app.status}`);
   }
 
-  const { action, reason, adjustedPremium, decidedBy } = body.data;
+  const { action, reason, adjustedPremium, decidedBy, decidedRole } = body.data;
+  if (app.status === "referred") {
+    if (decidedRole !== "senior") throw new HttpError(403, "Referred cases need a senior underwriter's decision");
+    if (action === "refer") throw new HttpError(409, "This case is already referred");
+  }
+  if (action === "approve" || action === "adjust") {
+    const blocker = await approvalBlocker(app);
+    if (blocker) throw new HttpError(409, blocker);
+  }
   // The stored price always comes from the shared scoring function, never from the client.
   const suggested = scoreApplication(factsOf(app)).premium;
   const finalPremium = action === "approve" ? suggested : action === "adjust" ? adjustedPremium! : null;
@@ -155,7 +309,7 @@ router.post("/applications/:id/decision", async (req, res) => {
     if (updated.length === 0) throw new HttpError(409, "This case was decided by someone else");
     const [row] = await tx
       .insert(decisions)
-      .values({ applicationId: app.id, action, finalPremium, reason: reason || null, decidedBy })
+      .values({ applicationId: app.id, action, finalPremium, reason: reason || null, decidedBy, decidedRole })
       .returning();
     return row;
   });
@@ -173,13 +327,15 @@ router.post("/applications/bulk-approve", async (req, res) => {
   if (!body.success) throw new HttpError(400, "Invalid request", z.flattenError(body.error));
   const { ids, decidedBy } = body.data;
 
-  const [apps, docs] = await Promise.all([
+  const [apps, docs, resolutions] = await Promise.all([
     db.select().from(applications).where(inArray(applications.id, ids)),
     db.select().from(documents).where(inArray(documents.applicationId, ids)),
+    db.select().from(conflictResolutions).where(inArray(conflictResolutions.applicationId, ids)),
   ]);
   const docsByApp = Map.groupBy(docs, (d) => d.applicationId);
+  const resolutionsByApp = Map.groupBy(resolutions, (r) => r.applicationId);
   const ready = apps
-    .map((a) => toQueueItem(a, docsByApp.get(a.id) ?? []))
+    .map((a) => toQueueItem(a, docsByApp.get(a.id) ?? [], resolutionsByApp.get(a.id) ?? []))
     .filter((i) => i.autoApproveReady);
 
   const approved: number[] = [];
@@ -202,6 +358,53 @@ router.post("/applications/bulk-approve", async (req, res) => {
     }
   });
   res.json({ approved, skipped: ids.filter((id) => !approved.includes(id)) });
+});
+
+/** How long after a bulk approval it can still be undone. The UI offers 10 seconds; the rest is slack. */
+const UNDO_WINDOW_MS = 60_000;
+
+/**
+ * Undo a bulk approval: return the cases to pending and log the undo. The
+ * approval stays in the log, so the audit trail shows both. Only reverts a
+ * case whose latest entry is an approval by the same person inside the window.
+ */
+router.post("/applications/bulk-approve/undo", async (req, res) => {
+  const body = bulkBody.safeParse(req.body);
+  if (!body.success) throw new HttpError(400, "Invalid request", z.flattenError(body.error));
+  const { ids, decidedBy } = body.data;
+
+  const reverted: number[] = [];
+  await db.transaction(async (tx) => {
+    for (const id of ids) {
+      const [last] = await tx
+        .select()
+        .from(decisions)
+        .where(eq(decisions.applicationId, id))
+        .orderBy(desc(decisions.decidedAt), desc(decisions.id))
+        .limit(1);
+      const undoable =
+        last &&
+        last.action === "approve" &&
+        last.decidedBy === decidedBy &&
+        Date.now() - last.decidedAt.getTime() <= UNDO_WINDOW_MS;
+      if (!undoable) continue;
+      const updated = await tx
+        .update(applications)
+        .set({ status: "pending" })
+        .where(and(eq(applications.id, id), eq(applications.status, "approved")))
+        .returning({ id: applications.id });
+      if (updated.length === 0) continue;
+      await tx.insert(decisions).values({
+        applicationId: id,
+        action: "undo",
+        finalPremium: null,
+        reason: "Bulk approval undone; case returned to the queue",
+        decidedBy,
+      });
+      reverted.push(id);
+    }
+  });
+  res.json({ reverted, skipped: ids.filter((id) => !reverted.includes(id)) });
 });
 
 // ---------------------------------------------------------------------------

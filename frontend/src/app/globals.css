@@ -1,29 +1,68 @@
 @import "tailwindcss";
 
 /*
- * Calm, neutral UI. Colour is reserved for risk: the four band colours are
- * the only hues on screen, and every use pairs colour with text.
+ * Doberman Insurance brand: navy leads, Guard Red is a small, sharp accent,
+ * Mist is the page and White the surfaces. Mulish throughout: Black for
+ * headlines, Bold for subheadings, Regular body with generous line spacing.
+ *
+ * In the app, colour still carries risk: the four band colours are the only
+ * other hues, and every use pairs colour with text.
  */
 @theme inline {
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-mulish);
   --font-mono: var(--font-geist-mono);
 
-  --color-canvas: #f7f7f5;
-  --color-surface: #ffffff;
-  --color-line: #e7e5e0;
-  --color-line-strong: #d6d3cc;
-  --color-ink: #1c1b19;
-  --color-ink-2: #57534e;
-  --color-ink-3: #8a857d;
+  /* Brand */
+  --color-navy: #091f45; /* Doberman Navy */
+  --color-accent: #e63b2e; /* Guard Red: small, sharp accents only */
+  --color-mist: #eef1f6; /* Mist */
 
-  --color-low: #2f7d5b;
+  --color-canvas: #eef1f6; /* Mist */
+  --color-surface: #ffffff;
+  --color-line: #dde2eb;
+  --color-line-strong: #c6cedc;
+  --color-ink: #091f45; /* Doberman Navy */
+  --color-ink-2: #46546f;
+  --color-ink-3: #5f6a80; /* 4.8:1 on Mist, 5.4:1 on White */
+
+  /* Controls: visible against White (gauge scale 1.6:1, off switch 3.6:1). */
+  --color-gauge-track: #c3cbd9;
+  --color-toggle-off: #7d879b;
+
+  /* Risk bands. Darkened so badge text passes 4.5:1 on its tint and arcs pass 3:1;
+     Refer is a deep crimson, distinct from Guard Red. */
+  --color-low: #276b4d;
   --color-low-soft: #e6f2ec;
-  --color-medium: #a86a10;
+  --color-medium: #8a5507;
   --color-medium-soft: #fbf0dc;
-  --color-high: #c2510c;
+  --color-high: #ad450a;
   --color-high-soft: #fde9dc;
-  --color-refer: #b42335;
+  --color-refer: #a3192f;
   --color-refer-soft: #fbe4e7;
+
+  /* Selection: a lighter navy, so it reads as brand UI state, not risk. */
+  --color-select: #1d3f7a;
+  --color-select-soft: #dfe6f3;
+  --color-select-line: #b6c4dd;
+
+  /* Feedback tones for toasts: white surface, accented border, icon and title. */
+  --color-success: #1f6f4c;
+  --color-success-soft: #eef8f2;
+  --color-success-line: #9fd3b8;
+  --color-info: #1d3f7a;
+  --color-info-soft: #f3f6fb;
+  --color-info-line: #b6c4dd;
+  --color-warning: #8f5a07;
+  --color-warning-soft: #fdf6e7;
+  --color-warning-line: #ecc97f;
+  --color-error: #a3192f;
+  --color-error-soft: #fdf0f2;
+  --color-error-line: #f0b3bc;
+
+  /* Price context chart (validated: CVD ΔE 21, ≥3:1 on white) */
+  --color-chart-claim: #e63b2e;
+  --color-chart-noclaim: #5b7fbf;
+  --color-chart-band: #e8edf6;
 }
 
 html {
@@ -33,7 +72,14 @@ html {
 
 body {
   font-family: var(--font-sans), system-ui, sans-serif;
-  font-feature-settings: "tnum" 1, "cv11" 1;
+  font-feature-settings: "tnum" 1;
+  line-height: 1.55;
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.01em;
 }
 
 /* Visible keyboard focus everywhere. */
@@ -51,7 +97,18 @@ body {
   }
 }
 
-/* Range inputs: neutral track, dark thumb. */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* Range inputs: navy thumb. */
 input[type="range"] {
   accent-color: var(--color-ink);
 }

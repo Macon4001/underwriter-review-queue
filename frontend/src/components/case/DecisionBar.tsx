@@ -3,17 +3,23 @@
 import clsx from "clsx";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { REASON_REQUIRED, type CaseDetail, type DecisionAction } from "@uwq/shared";
+import { REASON_REQUIRED, type CaseDetail, type DecisionAction, type DocumentKind } from "@uwq/shared";
 import { recordDecision } from "@/lib/client-api";
 import { formatDateTime, formatGbp } from "@/lib/format";
-import { useUnderwriter } from "@/lib/underwriter";
+import { ROLE_LABEL, setUnderwriterRole, useUnderwriter, useUnderwriterRole } from "@/lib/underwriter";
 
 const FINAL = new Set(["approved", "declined"]);
+
+const DOC_NAME: Record<DocumentKind, string> = {
+  proposal: "proposal form",
+  questionnaire: "security questionnaire",
+};
 
 /** Sticky bar: four actions, a reason when required, and a confirm step before anything is logged. */
 export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; whatIfPremium: number | null }) {
   const router = useRouter();
   const underwriter = useUnderwriter();
+  const role = useUnderwriterRole();
   const [mode, setMode] = useState<DecisionAction | null>(null);
   const [reason, setReason] = useState("");
   const [premium, setPremium] = useState("");
@@ -37,6 +43,47 @@ export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; wha
     );
   }
 
+  // A referral exists because the referring underwriter is not authorised to decide.
+  if (detail.status === "referred" && role !== "senior") {
+    const referral = detail.decisions.find((d) => d.action === "refer");
+    return (
+      <Bar>
+        <div className="mr-auto flex min-w-0 items-start gap-3">
+          <span aria-hidden className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-select-soft font-bold text-select">
+            ↗
+          </span>
+          <div className="min-w-0">
+            <p className="font-bold text-ink">Awaiting senior decision</p>
+            <p className="truncate text-[12px] text-ink-2">
+              {referral ? (
+                <>
+                  Referred by {referral.decidedBy}, {formatDateTime(referral.decidedAt)}
+                  {referral.reason && <>: “{referral.reason}”</>}
+                </>
+              ) : (
+                "Only a senior underwriter can approve or decline this case."
+              )}
+            </p>
+          </div>
+        </div>
+        <span className="text-[12px] text-ink-3">You are signed in as {ROLE_LABEL[role].toLowerCase()}.</span>
+        <ActionButton onClick={() => setUnderwriterRole("senior")}>Switch to senior (demo)</ActionButton>
+      </Bar>
+    );
+  }
+
+  // Approval (at any price) waits until the case can be underwritten: every document in, and
+  // every disagreement with the form settled. Refer and decline stay open.
+  const blockers: string[] = [];
+  if (detail.missingDocuments.length > 0) {
+    blockers.push(`Upload the ${detail.missingDocuments.map((k) => DOC_NAME[k]).join(" and ")}`);
+  }
+  if (detail.conflictCount > 0) {
+    blockers.push(`Resolve ${detail.conflictCount} document conflict${detail.conflictCount === 1 ? "" : "s"}`);
+  }
+  const blocked = blockers.length > 0;
+  const blockedWhy = blocked ? `Approval blocked: ${blockers.join("; ")}.` : undefined;
+
   const open = (action: DecisionAction) => {
     setError(null);
     setMode(action);
@@ -59,6 +106,7 @@ export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; wha
         reason: reason.trim() || undefined,
         adjustedPremium: mode === "adjust" ? premiumValue : undefined,
         decidedBy: underwriter,
+        decidedRole: role,
       });
       setMode(null);
       startTransition(() => router.refresh());
@@ -81,14 +129,21 @@ export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; wha
       {mode === null ? (
         <>
           <p className="mr-auto text-ink-2">
-            {detail.status === "referred" ? "Referred case: senior decision." : "Decide this case."}{" "}
-            {detail.conflictCount > 0 && <span className="font-medium text-high">⚠ Documents disagree with the form.</span>}
-            {detail.missingDocuments.length > 0 && <span className="font-medium text-ink"> Documents missing.</span>}
+            {detail.status === "referred" ? "Referred case: you are deciding as senior underwriter." : "Decide this case."}{" "}
+            {blocked && (
+              <a href="#documents" className="font-semibold text-high underline underline-offset-2">
+                ⚠ {blockers.join(" and ")} to approve
+              </a>
+            )}
           </p>
-          <ActionButton primary onClick={() => open("approve")}>
+          <ActionButton primary disabled={blocked} title={blockedWhy} onClick={() => open("approve")}>
+            {blocked && <LockIcon />}
             Approve · {formatGbp(detail.premium)}
           </ActionButton>
-          <ActionButton onClick={() => open("adjust")}>Approve, adjust price</ActionButton>
+          <ActionButton disabled={blocked} title={blockedWhy} onClick={() => open("adjust")}>
+            {blocked && <LockIcon />}
+            Approve, adjust price
+          </ActionButton>
           {detail.status !== "referred" && <ActionButton onClick={() => open("refer")}>Refer</ActionButton>}
           <ActionButton onClick={() => open("decline")}>Decline</ActionButton>
         </>
@@ -179,21 +234,38 @@ function ActionButton({
   children,
   onClick,
   primary = false,
+  disabled = false,
+  title,
 }: {
   children: React.ReactNode;
   onClick: () => void;
   primary?: boolean;
+  disabled?: boolean;
+  title?: string;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
+      title={title}
       className={clsx(
-        "h-9 rounded-md px-3.5 font-medium",
-        primary ? "bg-ink text-white hover:bg-ink/90" : "border border-line-strong bg-surface hover:bg-canvas",
+        "inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 font-medium",
+        // Disabled must look disabled: same flat grey for both approve buttons, dashed edge, lock icon.
+        "disabled:cursor-not-allowed disabled:border disabled:border-dashed disabled:border-line-strong disabled:bg-canvas disabled:text-ink-3",
+        primary ? "bg-ink text-white enabled:hover:bg-ink/90" : "border border-line-strong bg-surface enabled:hover:bg-canvas",
       )}
     >
       {children}
     </button>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg aria-hidden width="12" height="12" viewBox="0 0 12 12" className="shrink-0">
+      <rect x="2" y="5.5" width="8" height="5.5" rx="1" fill="currentColor" />
+      <path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
   );
 }

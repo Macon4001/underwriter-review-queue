@@ -1,5 +1,5 @@
 /** Browser-side mutations. Requests go to /api, which Next.js rewrites to the backend. */
-import type { DecisionAction, DocumentKind } from "@uwq/shared";
+import type { DecisionAction, DocumentKind, ExtractableField, ResolutionChoice, UnderwriterRole } from "@uwq/shared";
 
 async function send<T>(path: string, init: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, init);
@@ -20,7 +20,7 @@ const json = (data: unknown): RequestInit => ({
 
 export function recordDecision(
   id: number,
-  body: { action: DecisionAction; reason?: string; adjustedPremium?: number; decidedBy: string },
+  body: { action: DecisionAction; reason?: string; adjustedPremium?: number; decidedBy: string; decidedRole: UnderwriterRole },
 ) {
   return send(`/applications/${id}/decision`, json(body));
 }
@@ -32,6 +32,13 @@ export function bulkApprove(ids: number[], decidedBy: string) {
   );
 }
 
+export function undoBulkApprove(ids: number[], decidedBy: string) {
+  return send<{ reverted: number[]; skipped: number[] }>(
+    "/applications/bulk-approve/undo",
+    json({ ids, decidedBy }),
+  );
+}
+
 export function uploadDocument(id: number, kind: DocumentKind, file: File) {
   const form = new FormData();
   form.append("kind", kind);
@@ -39,6 +46,17 @@ export function uploadDocument(id: number, kind: DocumentKind, file: File) {
   return send<{ id: number }>(`/applications/${id}/documents`, { method: "POST", body: form });
 }
 
+export function resolveConflict(
+  id: number,
+  body: { documentId: number; field: ExtractableField; choice: ResolutionChoice; note?: string; resolvedBy: string },
+) {
+  return send(`/applications/${id}/conflicts/resolve`, json(body));
+}
+
 export function retryExtraction(documentId: number) {
   return send(`/documents/${documentId}/retry`, { method: "POST" });
+}
+
+export function resetDemo() {
+  return send<{ applications: number; documents: number }>("/demo/reset", { method: "POST" });
 }

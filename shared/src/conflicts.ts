@@ -45,7 +45,7 @@ export interface FactConflict {
 /** Numbers within this relative tolerance count as the same (rounding on forms). */
 const NUMERIC_TOLERANCE = 0.05;
 
-function sameValue(a: unknown, b: unknown): boolean {
+export function sameValue(a: unknown, b: unknown): boolean {
   if (typeof a === "number" && typeof b === "number") {
     if (a === b) return true;
     const scale = Math.max(Math.abs(a), Math.abs(b), 1);
@@ -72,4 +72,30 @@ export function findConflicts(
     }
   }
   return conflicts;
+}
+
+/** How an underwriter settled a disagreement: keep the form's value, or take the document's. */
+export const RESOLUTION_CHOICES = ["form", "document"] as const;
+export type ResolutionChoice = (typeof RESOLUTION_CHOICES)[number];
+
+export interface ConflictResolutionLike {
+  field: ExtractableField;
+  formValue: string | number | boolean;
+  documentValue: string | number | boolean;
+}
+
+/**
+ * A conflict is settled when a resolution on the same field covered the same
+ * pair of values. Matching on the pair (not the document) matters: taking the
+ * questionnaire's value updates the form, which would otherwise make the
+ * proposal PDF "disagree" with the new value straight away. A document that
+ * brings a third value reopens the question.
+ */
+export function isResolved(conflict: FactConflict, resolutions: readonly ConflictResolutionLike[]): boolean {
+  return resolutions.some(
+    (r) =>
+      r.field === conflict.field &&
+      ((sameValue(r.formValue, conflict.formValue) && sameValue(r.documentValue, conflict.documentValue)) ||
+        (sameValue(r.formValue, conflict.documentValue) && sameValue(r.documentValue, conflict.formValue))),
+  );
 }

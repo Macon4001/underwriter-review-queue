@@ -7,7 +7,8 @@
  * more often, healthcare and fintech hold more sensitive data, and bigger
  * record counts mean bigger claims.
  *
- * Run: npm run db:seed (wipes and recreates all rows and seed documents).
+ * Run: npm run db:seed, or the "Reset demo" button (POST /api/demo/reset).
+ * Either way it wipes and recreates all rows and seed documents.
  */
 import { rm } from "node:fs/promises";
 import path from "node:path";
@@ -17,7 +18,7 @@ import {
   scoreApplication,
   type ApplicationFacts,
 } from "@uwq/shared";
-import { db, sql } from "../db/client";
+import { db } from "../db/client";
 import {
   applications,
   decisions,
@@ -30,7 +31,10 @@ import { renderProposal, renderQuestionnaire } from "../lib/forms";
 import { STORAGE_ROOT, saveFile } from "../lib/storage";
 import { createRandom, type Random } from "./random";
 
-const rand = createRandom(20261210);
+const SEED = 20261210;
+// Recreated at the start of every run, so a reset in a long-running API process
+// produces exactly the same data as `npm run db:seed`.
+let rand = createRandom(SEED);
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date("2026-12-10T09:00:00Z").getTime();
 
@@ -69,12 +73,20 @@ function sectorWeighted(r: Random): string {
   ] as const);
 }
 
-function randomFacts(r: Random, sector = sectorWeighted(r)): Omit<ApplicationFacts, "company"> {
+type Ranges = { headcount?: [number, number]; records?: [number, number] };
+
+/**
+ * Random company facts. Archetypes pass ranges to draw *within*, rather than
+ * clamping afterwards, so profiles stay varied (clamping piled most clean cases
+ * onto exactly 90 staff and £6m revenue).
+ */
+function randomFacts(r: Random, sector = sectorWeighted(r), ranges: Ranges = {}): Omit<ApplicationFacts, "company"> {
   const sensitive = SENSITIVE_SECTORS.includes(sector);
-  const headcount = r.logUniform(6, 420);
+  const headcount = r.logUniform(...(ranges.headcount ?? [6, 420]));
   // Sensitive sectors hold more records per employee.
   const recordsPerHead = sensitive ? r.logUniform(400, 6000) : r.logUniform(40, 1500);
-  const recordsHeld = Math.round((headcount * recordsPerHead) / 100) * 100;
+  const rawRecords = ranges.records ? r.logUniform(...ranges.records) : headcount * recordsPerHead;
+  const recordsHeld = Math.max(100, Math.round(rawRecords / 100) * 100);
   const revenueGbp = Math.round((headcount * r.int(45, 140) * 1000) / 10_000) * 10_000;
   const coverLimit =
     revenueGbp > 15_000_000
@@ -99,12 +111,9 @@ function randomFacts(r: Random, sector = sectorWeighted(r)): Omit<ApplicationFac
 /** Routine, low-risk profile so the queue always has auto-approve-ready cases. */
 function cleanFacts(r: Random): Omit<ApplicationFacts, "company"> {
   const sector = r.pick(["SaaS", "E-commerce", "Edtech", "Media", "Logistics", "Marketplace"]);
-  const f = randomFacts(r, sector);
+  const f = randomFacts(r, sector, { headcount: [8, 90], records: [1_500, 80_000] });
   return {
     ...f,
-    headcount: Math.min(f.headcount, 90),
-    recordsHeld: Math.min(f.recordsHeld, 80_000),
-    revenueGbp: Math.min(f.revenueGbp, 6_000_000),
     mfa: true,
     backupsTested: true,
     incidents3y: 0,
@@ -113,11 +122,9 @@ function cleanFacts(r: Random): Omit<ApplicationFacts, "company"> {
 
 /** High-loss profile that lands in Refer. */
 function riskyFacts(r: Random): Omit<ApplicationFacts, "company"> {
-  const f = randomFacts(r, r.pick(["Fintech", "Healthcare"]));
+  const f = randomFacts(r, r.pick(["Fintech", "Healthcare"]), { headcount: [120, 420], records: [350_000, 2_500_000] });
   return {
     ...f,
-    headcount: Math.max(f.headcount, 120),
-    recordsHeld: Math.max(f.recordsHeld, 350_000),
     mfa: false,
     backupsTested: false,
     incidents3y: r.int(1, 3),
@@ -273,10 +280,21 @@ function claimRows(policies: PolicyForClaims[], count = 60) {
 
 const UNDERWRITERS = ["Priya Shah", "Tom Okafor", "Elena Rossi"];
 
-async function main() {
-  console.log("Resetting tables and seed documents…");
+export interface SeedSummary {
+  applications: number;
+  bands: Record<string, number>;
+  documents: number;
+  policies: number;
+  claims: number;
+  noMfaShareOfPolicies: number;
+  noMfaShareOfClaims: number;
+}
+
+/** Wipe every table and stored upload, then recreate the deterministic demo data. */
+export async function seedDemo(): Promise<SeedSummary> {
+  rand = createRandom(SEED);
   await db.execute(
-    dsql`truncate table decisions, documents, applications, historical_claims, historical_policies restart identity cascade`,
+    dsql`truncate table conflict_resolutions, decisions, documents, applications, historical_claims, historical_policies restart identity cascade`,
   );
   await rm(path.join(STORAGE_ROOT, "seed"), { recursive: true, force: true });
   await rm(path.join(STORAGE_ROOT, "uploads"), { recursive: true, force: true });
@@ -369,19 +387,13 @@ async function main() {
   }, {});
   const noMfa = insertedPolicies.filter((p) => !p.mfa);
   const noMfaClaims = claims.filter((c) => noMfa.some((p) => p.id === c.policyId)).length;
-  console.log(
-    `Seeded ${plans.length} applications (${Object.entries(bands)
-      .map(([b, n]) => `${n} ${b}`)
-      .join(", ")}), ${docCount} documents, ${insertedPolicies.length} policies, ${claims.length} claims.`,
-  );
-  console.log(
-    `Story check: policies without MFA are ${Math.round((noMfa.length / insertedPolicies.length) * 100)}% of history but made ${Math.round((noMfaClaims / claims.length) * 100)}% of claims.`,
-  );
+  return {
+    applications: plans.length,
+    bands,
+    documents: docCount,
+    policies: insertedPolicies.length,
+    claims: claims.length,
+    noMfaShareOfPolicies: noMfa.length / insertedPolicies.length,
+    noMfaShareOfClaims: noMfaClaims / claims.length,
+  };
 }
-
-main()
-  .catch((err) => {
-    console.error(err);
-    process.exitCode = 1;
-  })
-  .finally(() => sql.end());
