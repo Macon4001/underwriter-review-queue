@@ -3,12 +3,17 @@
 import clsx from "clsx";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { REASON_REQUIRED, type CaseDetail, type DecisionAction } from "@uwq/shared";
+import { REASON_REQUIRED, type CaseDetail, type DecisionAction, type DocumentKind } from "@uwq/shared";
 import { recordDecision } from "@/lib/client-api";
 import { formatDateTime, formatGbp } from "@/lib/format";
 import { ROLE_LABEL, setUnderwriterRole, useUnderwriter, useUnderwriterRole } from "@/lib/underwriter";
 
 const FINAL = new Set(["approved", "declined"]);
+
+const DOC_NAME: Record<DocumentKind, string> = {
+  proposal: "proposal form",
+  questionnaire: "security questionnaire",
+};
 
 /** Sticky bar: four actions, a reason when required, and a confirm step before anything is logged. */
 export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; whatIfPremium: number | null }) {
@@ -67,9 +72,17 @@ export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; wha
     );
   }
 
-  // The form and documents disagree: the price may be wrong, so approval waits until each is settled.
-  const blocked = detail.conflictCount > 0;
-  const blockedWhy = blocked ? "The documents disagree with the form. Resolve each conflict in Documents first." : undefined;
+  // Approval (at any price) waits until the case can be underwritten: every document in, and
+  // every disagreement with the form settled. Refer and decline stay open.
+  const blockers: string[] = [];
+  if (detail.missingDocuments.length > 0) {
+    blockers.push(`Upload the ${detail.missingDocuments.map((k) => DOC_NAME[k]).join(" and ")}`);
+  }
+  if (detail.conflictCount > 0) {
+    blockers.push(`Resolve ${detail.conflictCount} document conflict${detail.conflictCount === 1 ? "" : "s"}`);
+  }
+  const blocked = blockers.length > 0;
+  const blockedWhy = blocked ? `Approval blocked: ${blockers.join("; ")}.` : undefined;
 
   const open = (action: DecisionAction) => {
     setError(null);
@@ -117,18 +130,18 @@ export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; wha
         <>
           <p className="mr-auto text-ink-2">
             {detail.status === "referred" ? "Referred case: you are deciding as senior underwriter." : "Decide this case."}{" "}
-            {blocked ? (
+            {blocked && (
               <a href="#documents" className="font-semibold text-high underline underline-offset-2">
-                ⚠ Resolve {detail.conflictCount} document conflict{detail.conflictCount === 1 ? "" : "s"} to approve
+                ⚠ {blockers.join(" and ")} to approve
               </a>
-            ) : (
-              detail.missingDocuments.length > 0 && <span className="font-medium text-ink"> Documents missing.</span>
             )}
           </p>
           <ActionButton primary disabled={blocked} title={blockedWhy} onClick={() => open("approve")}>
+            {blocked && <LockIcon />}
             Approve · {formatGbp(detail.premium)}
           </ActionButton>
           <ActionButton disabled={blocked} title={blockedWhy} onClick={() => open("adjust")}>
+            {blocked && <LockIcon />}
             Approve, adjust price
           </ActionButton>
           {detail.status !== "referred" && <ActionButton onClick={() => open("refer")}>Refer</ActionButton>}
@@ -237,13 +250,22 @@ function ActionButton({
       disabled={disabled}
       title={title}
       className={clsx(
-        "h-9 rounded-md px-3.5 font-medium disabled:cursor-not-allowed",
-        primary
-          ? "bg-ink text-white hover:bg-ink/90 disabled:bg-line-strong disabled:text-ink-2"
-          : "border border-line-strong bg-surface hover:bg-canvas disabled:text-ink-3 disabled:hover:bg-surface",
+        "inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 font-medium",
+        // Disabled must look disabled: same flat grey for both approve buttons, dashed edge, lock icon.
+        "disabled:cursor-not-allowed disabled:border disabled:border-dashed disabled:border-line-strong disabled:bg-canvas disabled:text-ink-3",
+        primary ? "bg-ink text-white enabled:hover:bg-ink/90" : "border border-line-strong bg-surface enabled:hover:bg-canvas",
       )}
     >
       {children}
     </button>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg aria-hidden width="12" height="12" viewBox="0 0 12 12" className="shrink-0">
+      <rect x="2" y="5.5" width="8" height="5.5" rx="1" fill="currentColor" />
+      <path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
   );
 }
