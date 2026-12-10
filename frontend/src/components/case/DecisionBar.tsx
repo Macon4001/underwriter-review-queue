@@ -6,7 +6,7 @@ import { useState, useTransition } from "react";
 import { REASON_REQUIRED, type CaseDetail, type DecisionAction } from "@uwq/shared";
 import { recordDecision } from "@/lib/client-api";
 import { formatDateTime, formatGbp } from "@/lib/format";
-import { useUnderwriter } from "@/lib/underwriter";
+import { ROLE_LABEL, setUnderwriterRole, useUnderwriter, useUnderwriterRole } from "@/lib/underwriter";
 
 const FINAL = new Set(["approved", "declined"]);
 
@@ -14,6 +14,7 @@ const FINAL = new Set(["approved", "declined"]);
 export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; whatIfPremium: number | null }) {
   const router = useRouter();
   const underwriter = useUnderwriter();
+  const role = useUnderwriterRole();
   const [mode, setMode] = useState<DecisionAction | null>(null);
   const [reason, setReason] = useState("");
   const [premium, setPremium] = useState("");
@@ -33,6 +34,35 @@ export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; wha
             </>
           )}
         </p>
+      </Bar>
+    );
+  }
+
+  // A referral exists because the referring underwriter is not authorised to decide.
+  if (detail.status === "referred" && role !== "senior") {
+    const referral = detail.decisions.find((d) => d.action === "refer");
+    return (
+      <Bar>
+        <div className="mr-auto flex min-w-0 items-start gap-3">
+          <span aria-hidden className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-select-soft font-bold text-select">
+            ↗
+          </span>
+          <div className="min-w-0">
+            <p className="font-bold text-ink">Awaiting senior decision</p>
+            <p className="truncate text-[12px] text-ink-2">
+              {referral ? (
+                <>
+                  Referred by {referral.decidedBy}, {formatDateTime(referral.decidedAt)}
+                  {referral.reason && <>: “{referral.reason}”</>}
+                </>
+              ) : (
+                "Only a senior underwriter can approve or decline this case."
+              )}
+            </p>
+          </div>
+        </div>
+        <span className="text-[12px] text-ink-3">You are signed in as {ROLE_LABEL[role].toLowerCase()}.</span>
+        <ActionButton onClick={() => setUnderwriterRole("senior")}>Switch to senior (demo)</ActionButton>
       </Bar>
     );
   }
@@ -59,6 +89,7 @@ export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; wha
         reason: reason.trim() || undefined,
         adjustedPremium: mode === "adjust" ? premiumValue : undefined,
         decidedBy: underwriter,
+        decidedRole: role,
       });
       setMode(null);
       startTransition(() => router.refresh());
@@ -81,7 +112,7 @@ export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; wha
       {mode === null ? (
         <>
           <p className="mr-auto text-ink-2">
-            {detail.status === "referred" ? "Referred case: senior decision." : "Decide this case."}{" "}
+            {detail.status === "referred" ? "Referred case: you are deciding as senior underwriter." : "Decide this case."}{" "}
             {detail.conflictCount > 0 && <span className="font-medium text-high">⚠ Documents disagree with the form.</span>}
             {detail.missingDocuments.length > 0 && <span className="font-medium text-ink"> Documents missing.</span>}
           </p>

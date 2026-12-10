@@ -91,6 +91,8 @@ npm test        # scoring and conflict tests
 | `POST /api/documents/:id/retry` | Re-run a failed extraction |
 | `GET /api/applications/:id/sample-questionnaire` | Demo helper: a questionnaire PDF that contradicts the form on MFA |
 
+Referred cases can only be approved, adjusted or declined by a senior underwriter; the API returns 403 otherwise. There is no sign-in in this practice project, so the role comes from a demo switch in the profile menu and the API trusts what the browser sends. A real system would take it from the authenticated user.
+
 The server always prices approvals with the shared function and never trusts a premium sent by the client. Approved and declined cases are final. A status guard inside the transaction stops two underwriters from deciding the same case twice.
 
 ## Demo script (about 2 minutes)

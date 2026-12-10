@@ -6,6 +6,7 @@ import {
   APPLICATION_STATUSES,
   BANDS,
   DECISION_ACTIONS,
+  UNDERWRITER_ROLES,
   DOCUMENT_KINDS,
   findConflicts,
   scoreApplication,
@@ -113,6 +114,8 @@ const decisionBody = z
     reason: z.string().trim().max(2000).optional(),
     adjustedPremium: z.number().int().positive().max(10_000_000).optional(),
     decidedBy: z.string().trim().min(1).max(80),
+    // No auth in this practice project: the role is what the browser claims.
+    decidedRole: z.enum(UNDERWRITER_ROLES).default("underwriter"),
   })
   .superRefine((body, ctx) => {
     if ((body.action === "adjust" || body.action === "decline") && (body.reason ?? "").length < 5) {
@@ -141,7 +144,11 @@ router.post("/applications/:id/decision", async (req, res) => {
     throw new HttpError(409, `This case is already ${app.status}`);
   }
 
-  const { action, reason, adjustedPremium, decidedBy } = body.data;
+  const { action, reason, adjustedPremium, decidedBy, decidedRole } = body.data;
+  if (app.status === "referred") {
+    if (decidedRole !== "senior") throw new HttpError(403, "Referred cases need a senior underwriter's decision");
+    if (action === "refer") throw new HttpError(409, "This case is already referred");
+  }
   // The stored price always comes from the shared scoring function, never from the client.
   const suggested = scoreApplication(factsOf(app)).premium;
   const finalPremium = action === "approve" ? suggested : action === "adjust" ? adjustedPremium! : null;
@@ -155,7 +162,7 @@ router.post("/applications/:id/decision", async (req, res) => {
     if (updated.length === 0) throw new HttpError(409, "This case was decided by someone else");
     const [row] = await tx
       .insert(decisions)
-      .values({ applicationId: app.id, action, finalPremium, reason: reason || null, decidedBy })
+      .values({ applicationId: app.id, action, finalPremium, reason: reason || null, decidedBy, decidedRole })
       .returning();
     return row;
   });

@@ -25,6 +25,9 @@ export function DecisionLog({ decisions }: { decisions: DecisionView[] }) {
               <span className="font-medium">{ACTION_LABEL[d.action]}</span>
               {d.finalPremium !== null && <span className="tabular-nums"> · {formatGbp(d.finalPremium)}</span>}
               <span className="text-ink-2"> · {d.decidedBy}</span>
+              {d.decidedRole === "senior" && (
+                <span className="ml-1.5 rounded bg-select-soft px-1.5 py-px text-[11px] font-semibold text-select">Senior</span>
+              )}
             </p>
             {d.reason && <p className="mt-0.5 text-ink-2">“{d.reason}”</p>}
           </div>

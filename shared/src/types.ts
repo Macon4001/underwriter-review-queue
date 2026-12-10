@@ -13,6 +13,10 @@ export const LOG_ACTIONS = [...DECISION_ACTIONS, "undo"] as const;
 export type LogAction = (typeof LOG_ACTIONS)[number];
 
 /** Actions that cannot be recorded without a written reason. */
+/** Referred cases can only be decided by a senior underwriter. */
+export const UNDERWRITER_ROLES = ["underwriter", "senior"] as const;
+export type UnderwriterRole = (typeof UNDERWRITER_ROLES)[number];
+
 export const REASON_REQUIRED: readonly DecisionAction[] = ["adjust", "decline"];
 
 export const DOCUMENT_KINDS = ["proposal", "questionnaire"] as const;
@@ -55,6 +59,7 @@ export interface DecisionView {
   finalPremium: number | null;
   reason: string | null;
   decidedBy: string;
+  decidedRole: UnderwriterRole;
   decidedAt: string;
 }
 
