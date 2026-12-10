@@ -51,7 +51,7 @@ export function DocumentsPanel({ detail }: { detail: CaseDetail }) {
           <p className="font-medium">
             Missing: {missing.map((k) => KIND_LABEL[k].toLowerCase()).join(" and ")}
           </p>
-          <p className="text-[12px] text-ink-2">This case cannot be auto-approved until every document is in.</p>
+          <p className="text-[12px] text-ink-2">You cannot approve this case until every document is in. Refer or decline are still open.</p>
         </div>
       )}
 

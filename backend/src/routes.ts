@@ -115,12 +115,25 @@ router.get("/applications/:id/comparables", async (req, res) => {
 // ---------------------------------------------------------------------------
 // Conflict resolution
 
-async function countOpenConflicts(app: ApplicationRow): Promise<number> {
+const DOC_NAME: Record<(typeof DOCUMENT_KINDS)[number], string> = {
+  proposal: "proposal form",
+  questionnaire: "security questionnaire",
+};
+
+/**
+ * Why this case cannot be approved yet, if anything: a missing document (you cannot
+ * underwrite without the proposal form and questionnaire) or an unresolved conflict.
+ */
+async function approvalBlocker(app: ApplicationRow): Promise<string | null> {
   const [docs, resolutions] = await Promise.all([
     db.select().from(documents).where(eq(documents.applicationId, app.id)),
     db.select().from(conflictResolutions).where(eq(conflictResolutions.applicationId, app.id)),
   ]);
-  return docs.reduce((n, d) => n + openConflicts(d, app, resolutions).length, 0);
+  const missing = DOCUMENT_KINDS.filter((k) => !docs.some((d) => d.kind === k));
+  if (missing.length > 0) return `Upload the ${missing.map((k) => DOC_NAME[k]).join(" and ")} before approving`;
+  const open = docs.reduce((n, d) => n + openConflicts(d, app, resolutions).length, 0);
+  if (open > 0) return `Resolve ${open} document conflict${open === 1 ? "" : "s"} before approving`;
+  return null;
 }
 
 const resolveBody = z.object({
@@ -252,10 +265,8 @@ router.post("/applications/:id/decision", async (req, res) => {
     if (action === "refer") throw new HttpError(409, "This case is already referred");
   }
   if (action === "approve" || action === "adjust") {
-    const open = await countOpenConflicts(app);
-    if (open > 0) {
-      throw new HttpError(409, `Resolve ${open} document conflict${open === 1 ? "" : "s"} before approving`);
-    }
+    const blocker = await approvalBlocker(app);
+    if (blocker) throw new HttpError(409, blocker);
   }
   // The stored price always comes from the shared scoring function, never from the client.
   const suggested = scoreApplication(factsOf(app)).premium;
