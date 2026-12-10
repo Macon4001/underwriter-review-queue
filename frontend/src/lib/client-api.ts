@@ -1,5 +1,5 @@
 /** Browser-side mutations. Requests go to /api, which Next.js rewrites to the backend. */
-import type { DecisionAction, DocumentKind } from "@uwq/shared";
+import type { DecisionAction, DocumentKind, UnderwriterRole } from "@uwq/shared";
 
 async function send<T>(path: string, init: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, init);
@@ -20,7 +20,7 @@ const json = (data: unknown): RequestInit => ({
 
 export function recordDecision(
   id: number,
-  body: { action: DecisionAction; reason?: string; adjustedPremium?: number; decidedBy: string },
+  body: { action: DecisionAction; reason?: string; adjustedPremium?: number; decidedBy: string; decidedRole: UnderwriterRole },
 ) {
   return send(`/applications/${id}/decision`, json(body));
 }

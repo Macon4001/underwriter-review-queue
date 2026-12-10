@@ -124,6 +124,7 @@ export function toDecisionView(d: DecisionRow): DecisionView {
     finalPremium: d.finalPremium,
     reason: d.reason,
     decidedBy: d.decidedBy,
+    decidedRole: d.decidedRole,
     decidedAt: d.decidedAt.toISOString(),
   };
 }

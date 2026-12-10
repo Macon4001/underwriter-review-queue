@@ -64,6 +64,7 @@ export const decisions = pgTable(
     finalPremium: integer("final_premium"),
     reason: text("reason"),
     decidedBy: text("decided_by").notNull(),
+    decidedRole: text("decided_role", { enum: ["underwriter", "senior"] }).notNull().default("underwriter"),
     decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("decisions_application_idx").on(t.applicationId)],
