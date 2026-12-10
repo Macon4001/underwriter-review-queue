@@ -37,9 +37,9 @@ A web app where an underwriter reviews cyber insurance applications from UK star
 
 ![Case view for Willow Health with the factor breakdown and the what-if panel showing MFA switched on](docs/screenshots/case-what-if.png)
 
-**Price context.** The premium against the 15 nearest past policies: the median, the middle half, and which of them claimed.
+**Price context, with a what-if.** The premium against the 15 nearest past policies: the median, the middle half, and which of them claimed. A what-if adds its own marker, so you can see where the new price would sit. Here MFA on moves Willow Health from £3,360 to £2,928, below the middle half.
 
-![Price context panel: headline tiles, a strip of comparable premiums with claimed dots in red, the middle-half band and the case marker](docs/screenshots/price-context.png)
+![Price context for Willow Health: headline tiles with a "9% below median" badge and "What-if £2,928, −13%", and a strip of comparable premiums with "This case" and a dashed "What-if" marker](docs/screenshots/price-context.png)
 
 **Document conflicts block approval.** Each disagreement shows what either value would do to the band and premium. Both approve buttons stay locked until it is resolved.
 
