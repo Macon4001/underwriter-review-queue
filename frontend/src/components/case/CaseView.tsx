@@ -52,7 +52,7 @@ export function CaseView({ detail, comparables }: { detail: CaseDetail; comparab
         <div className="flex flex-wrap items-start gap-6">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-semibold tracking-tight">{detail.company}</h1>
+              <h1 className="text-[26px] leading-tight font-black">{detail.company}</h1>
               <StatusPill status={detail.status} />
               {detail.autoApproveReady && (
                 <span className="rounded bg-canvas px-1.5 py-0.5 text-[11px] font-medium text-low ring-1 ring-line">
@@ -60,7 +60,7 @@ export function CaseView({ detail, comparables }: { detail: CaseDetail; comparab
                 </span>
               )}
             </div>
-            <p className="mt-1 text-ink-2">
+            <p className="mt-1.5 text-ink-2">
               {detail.sector} · {formatInt(detail.headcount)} staff · {formatGbpShort(detail.revenueGbp)} revenue ·{" "}
               {formatInt(detail.recordsHeld)} personal records · received {formatDateTime(detail.createdAt)}
             </p>

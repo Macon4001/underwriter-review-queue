@@ -505,7 +505,7 @@ function Stat({ label, value, hint }: { label: string; value: number; hint: stri
     <div className="rounded-lg border border-line bg-surface px-4 py-3">
       <div className="text-[11px] tracking-wide text-ink-3 uppercase">{label}</div>
       <div className="mt-0.5 flex items-baseline gap-2">
-        <span className="text-xl font-semibold tabular-nums">{value}</span>
+        <span className="text-[22px] leading-none font-black tabular-nums">{value}</span>
         <span className="truncate text-[11px] text-ink-3">{hint}</span>
       </div>
     </div>
