@@ -58,6 +58,11 @@
   --color-error: #a3192f;
   --color-error-soft: #fdf0f2;
   --color-error-line: #f0b3bc;
+
+  /* Price context chart (validated: CVD ΔE 21, ≥3:1 on white) */
+  --color-chart-claim: #e63b2e;
+  --color-chart-noclaim: #5b7fbf;
+  --color-chart-band: #e8edf6;
 }
 
 html {
