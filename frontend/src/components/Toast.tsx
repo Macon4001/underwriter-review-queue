@@ -17,7 +17,8 @@ export interface ToastData {
 }
 
 /**
- * Light fill, accented border and title per tone. Colour is never the only
+ * White surface; the tone shows in the border, the thick left edge, the icon
+ * and the title. Colour is never the only
  * signal: each tone also has its own icon and a title that says what happened.
  */
 const TONE: Record<
@@ -25,7 +26,7 @@ const TONE: Record<
   { box: string; title: string; icon: string; iconBox: string; bar: string; button: string; label: string }
 > = {
   success: {
-    box: "bg-success-soft border-success-line",
+    box: "border-success-line border-l-success",
     title: "text-success",
     icon: "✓",
     iconBox: "bg-success text-white",
@@ -34,7 +35,7 @@ const TONE: Record<
     label: "Success",
   },
   info: {
-    box: "bg-info-soft border-info-line",
+    box: "border-info-line border-l-info",
     title: "text-info",
     icon: "i",
     iconBox: "bg-info text-white font-serif italic",
@@ -43,7 +44,7 @@ const TONE: Record<
     label: "Information",
   },
   warning: {
-    box: "bg-warning-soft border-warning-line",
+    box: "border-warning-line border-l-warning",
     title: "text-warning",
     icon: "!",
     iconBox: "bg-warning text-white",
@@ -52,7 +53,7 @@ const TONE: Record<
     label: "Warning",
   },
   error: {
-    box: "bg-error-soft border-error-line",
+    box: "border-error-line border-l-error",
     title: "text-error",
     icon: "✕",
     iconBox: "bg-error text-white",
@@ -108,7 +109,7 @@ export function Toast({
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       className={clsx(
-        "fixed left-1/2 z-40 w-[min(460px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-lg border shadow-[0_8px_24px_rgba(0,0,0,0.08)]",
+        "fixed left-1/2 z-40 w-[min(460px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-lg border border-l-4 bg-surface shadow-[0_10px_30px_rgba(9,31,69,0.14)]",
         "animate-[toast-in_180ms_ease-out]",
         raised ? "bottom-20" : "bottom-6",
         tone.box,
@@ -122,7 +123,7 @@ export function Toast({
           {tone.icon}
         </span>
         <div className="min-w-0 flex-1">
-          <p className={clsx("font-semibold", tone.title)}>
+          <p className={clsx("font-bold", tone.title)}>
             <span className="sr-only">{tone.label}: </span>
             {toast.title}
           </p>
@@ -141,7 +142,7 @@ export function Toast({
               }
             }}
             className={clsx(
-              "shrink-0 rounded-md border bg-surface px-2.5 py-1 font-semibold disabled:opacity-60",
+              "shrink-0 rounded-md border bg-surface px-2.5 py-1 font-bold disabled:opacity-60",
               tone.button,
             )}
           >
@@ -152,12 +153,12 @@ export function Toast({
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss"
-          className="-mr-1 shrink-0 rounded px-1 text-ink-3 hover:bg-black/5 hover:text-ink"
+          className="-mr-1 shrink-0 rounded px-1 text-ink-3 hover:bg-mist hover:text-ink"
         >
           ✕
         </button>
       </div>
-      <div className="h-[3px] bg-black/5" aria-hidden>
+      <div className="h-[3px] bg-mist" aria-hidden>
         <div
           className={clsx("h-full opacity-60 transition-[width] duration-100 ease-linear", tone.bar)}
           style={{ width: `${Math.max(0, (remaining / duration) * 100)}%` }}

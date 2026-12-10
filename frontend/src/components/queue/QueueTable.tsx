@@ -282,7 +282,7 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
         <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{formatGbpShort(item.revenueGbp)}</td>
         <td className="py-1.5 pr-3">
           <div className="flex items-center gap-2">
-            <ScoreGauge score={item.score} size={38} />
+            <ScoreGauge score={item.score} size={40} />
             <BandBadge band={item.band} />
           </div>
         </td>
@@ -505,7 +505,7 @@ function Stat({ label, value, hint }: { label: string; value: number; hint: stri
     <div className="rounded-lg border border-line bg-surface px-4 py-3">
       <div className="text-[11px] tracking-wide text-ink-3 uppercase">{label}</div>
       <div className="mt-0.5 flex items-baseline gap-2">
-        <span className="text-xl font-semibold tabular-nums">{value}</span>
+        <span className="text-[22px] leading-none font-black tabular-nums">{value}</span>
         <span className="truncate text-[11px] text-ink-3">{hint}</span>
       </div>
     </div>
