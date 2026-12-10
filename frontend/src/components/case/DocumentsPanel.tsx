@@ -11,9 +11,12 @@ import {
   type DocumentView,
   type ExtractableField,
   type ExtractionStatus,
+  type ResolutionView,
 } from "@uwq/shared";
 import { retryExtraction, uploadDocument } from "@/lib/client-api";
-import { formatDateTime, formatGbp, formatInt } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
+import { ConflictResolver, ResolvedList } from "./ConflictResolver";
+import { displayValue } from "./display";
 
 const KIND_LABEL: Record<DocumentKind, string> = {
   proposal: "Proposal form",
@@ -26,17 +29,6 @@ const STATUS: Record<ExtractionStatus, { label: string; className: string }> = {
   needs_review: { label: "Needs review", className: "text-high bg-high-soft ring-high/25" },
   failed: { label: "Extraction failed", className: "text-refer bg-refer-soft ring-refer/25" },
 };
-
-function displayValue(field: ExtractableField, v: unknown): string {
-  if (typeof v === "boolean") {
-    if (field === "certified") return v ? "Certified" : "Not certified";
-    return v ? "Yes" : "No";
-  }
-  if (typeof v === "number") {
-    return ["revenueGbp", "coverLimit", "excess"].includes(field) ? formatGbp(v) : formatInt(v);
-  }
-  return String(v);
-}
 
 export function DocumentsPanel({ detail }: { detail: CaseDetail }) {
   const router = useRouter();
@@ -67,7 +59,13 @@ export function DocumentsPanel({ detail }: { detail: CaseDetail }) {
 
       <ul className="space-y-2">
         {detail.documents.map((doc) => (
-          <DocumentRow key={doc.id} doc={doc} onChanged={() => startTransition(() => router.refresh())} />
+          <DocumentRow
+            key={doc.id}
+            detail={detail}
+            doc={doc}
+            resolutions={detail.resolutions.filter((r) => r.documentId === doc.id)}
+            onChanged={() => startTransition(() => router.refresh())}
+          />
         ))}
       </ul>
 
@@ -80,9 +78,23 @@ export function DocumentsPanel({ detail }: { detail: CaseDetail }) {
   );
 }
 
-function DocumentRow({ doc, onChanged }: { doc: DocumentView; onChanged: () => void }) {
+function DocumentRow({
+  detail,
+  doc,
+  resolutions,
+  onChanged,
+}: {
+  detail: CaseDetail;
+  doc: DocumentView;
+  resolutions: ResolutionView[];
+  onChanged: () => void;
+}) {
   const [retrying, setRetrying] = useState(false);
-  const status = STATUS[doc.extractionStatus];
+  // "Needs review" once every disagreement on it has been settled reads as reviewed.
+  const status =
+    doc.extractionStatus === "needs_review" && doc.conflicts.length === 0
+      ? { label: "✓ Reviewed", className: "text-success bg-success-soft ring-success-line" }
+      : STATUS[doc.extractionStatus];
   const fields = doc.extracted ? (Object.entries(doc.extracted) as Array<[ExtractableField, unknown]>) : [];
 
   return (
@@ -107,22 +119,10 @@ function DocumentRow({ doc, onChanged }: { doc: DocumentView; onChanged: () => v
         </span>
       </div>
 
-      {doc.conflicts.length > 0 && (
-        <div className="border-t border-high/30 bg-high-soft/60 px-3 py-2">
-          <p className="mb-1 text-[12px] font-semibold text-high">
-            ⚠ Disagrees with the proposal form on {doc.conflicts.length} field{doc.conflicts.length === 1 ? "" : "s"}
-          </p>
-          <ul className="space-y-0.5 text-[12px]">
-            {doc.conflicts.map((c) => (
-              <li key={c.field}>
-                <span className="font-medium">{c.label}:</span> form says <strong>{displayValue(c.field, c.formValue)}</strong>, this
-                document says <strong>{displayValue(c.field, c.documentValue)}</strong>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-1 text-[11px] text-ink-2">The score uses the form. Confirm with the broker before approving.</p>
-        </div>
+      {doc.conflicts.length > 0 && detail.status !== "approved" && detail.status !== "declined" && (
+        <ConflictResolver detail={detail} doc={doc} onChanged={onChanged} />
       )}
+      <ResolvedList resolutions={resolutions} />
 
       {doc.extractionStatus === "failed" && (
         <div className="flex items-center gap-2 border-t border-line px-3 py-2 text-[12px]">

@@ -276,7 +276,7 @@ const UNDERWRITERS = ["Priya Shah", "Tom Okafor", "Elena Rossi"];
 async function main() {
   console.log("Resetting tables and seed documents…");
   await db.execute(
-    dsql`truncate table decisions, documents, applications, historical_claims, historical_policies restart identity cascade`,
+    dsql`truncate table conflict_resolutions, decisions, documents, applications, historical_claims, historical_policies restart identity cascade`,
   );
   await rm(path.join(STORAGE_ROOT, "seed"), { recursive: true, force: true });
   await rm(path.join(STORAGE_ROOT, "uploads"), { recursive: true, force: true });

@@ -117,7 +117,7 @@ export function CaseView({ detail, comparables }: { detail: CaseDetail; comparab
             )}
           </Panel>
           <Panel title="Decision log">
-            <DecisionLog decisions={detail.decisions} />
+            <DecisionLog decisions={detail.decisions} resolutions={detail.resolutions} />
           </Panel>
         </div>
 
@@ -125,9 +125,11 @@ export function CaseView({ detail, comparables }: { detail: CaseDetail; comparab
           <Panel title="What-if" aside={<span>Runs the same scoring in your browser</span>}>
             <WhatIfPanel value={whatIf} original={original} onChange={setWhatIf} originalResult={{ score: detail.score, premium: detail.premium }} preview={preview} />
           </Panel>
-          <Panel title="Documents">
-            <DocumentsPanel detail={detail} />
-          </Panel>
+          <div id="documents" className="scroll-mt-28">
+            <Panel title="Documents">
+              <DocumentsPanel detail={detail} />
+            </Panel>
+          </div>
         </div>
       </div>
 

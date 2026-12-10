@@ -1,6 +1,6 @@
 /** API contract shared by the backend responses and the frontend. */
 import type { Band, FactorContribution, RiskFacts } from "./scoring";
-import type { ExtractedFacts, FactConflict } from "./conflicts";
+import type { ExtractableField, ExtractedFacts, FactConflict, ResolutionChoice } from "./conflicts";
 
 export const APPLICATION_STATUSES = ["pending", "approved", "referred", "declined"] as const;
 export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
@@ -58,12 +58,31 @@ export interface DecisionView {
   decidedAt: string;
 }
 
+export interface ResolutionView {
+  id: number;
+  documentId: number | null;
+  documentName: string | null;
+  field: ExtractableField;
+  label: string;
+  choice: ResolutionChoice;
+  formValue: string | number | boolean;
+  documentValue: string | number | boolean;
+  note: string | null;
+  scoreBefore: number;
+  scoreAfter: number;
+  premiumBefore: number;
+  premiumAfter: number;
+  resolvedBy: string;
+  resolvedAt: string;
+}
+
 export interface CaseDetail extends QueueItem {
   baseScore: number;
   factors: FactorContribution[];
   summary: string;
   documents: DocumentView[];
   decisions: DecisionView[];
+  resolutions: ResolutionView[];
 }
 
 export interface ComparablePolicy {

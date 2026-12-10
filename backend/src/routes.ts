@@ -7,6 +7,9 @@ import {
   BANDS,
   DECISION_ACTIONS,
   DOCUMENT_KINDS,
+  EXTRACTABLE_FIELDS,
+  RESOLUTION_CHOICES,
+  SECTORS,
   findConflicts,
   scoreApplication,
   type ApplicationStatus,
@@ -15,13 +18,14 @@ import {
 import { db } from "./db/client";
 import {
   applications,
+  conflictResolutions,
   decisions,
   documents,
   historicalClaims,
   historicalPolicies,
   type ApplicationRow,
 } from "./db/schema";
-import { factsOf, findComparables, sortByAttention, toCaseDetail, toQueueItem } from "./lib/cases";
+import { factsOf, findComparables, openConflicts, sortByAttention, toCaseDetail, toQueueItem } from "./lib/cases";
 import { extractFacts, extractionProvider } from "./lib/extraction";
 import { renderQuestionnaire } from "./lib/forms";
 import { readStoredFile, resolveStoragePath, safeFilename, saveFile } from "./lib/storage";
@@ -63,14 +67,16 @@ router.get("/applications", async (req: Request, res: Response) => {
   if (!filters.success) throw new HttpError(400, "Invalid filters", z.flattenError(filters.error));
   const { band, status, sector, q } = filters.data;
 
-  const [apps, docs] = await Promise.all([
+  const [apps, docs, resolutions] = await Promise.all([
     db.select().from(applications),
     db.select().from(documents),
+    db.select().from(conflictResolutions),
   ]);
   const docsByApp = Map.groupBy(docs, (d) => d.applicationId);
+  const resolutionsByApp = Map.groupBy(resolutions, (r) => r.applicationId);
 
   // 40 rows: score in memory with the shared function, then filter on the computed band.
-  let items = apps.map((a) => toQueueItem(a, docsByApp.get(a.id) ?? []));
+  let items = apps.map((a) => toQueueItem(a, docsByApp.get(a.id) ?? [], resolutionsByApp.get(a.id) ?? []));
   if (band) items = items.filter((i) => i.band === band);
   if (status) items = items.filter((i) => i.status === status);
   if (sector) items = items.filter((i) => i.sector === sector);
@@ -88,11 +94,12 @@ router.get("/applications", async (req: Request, res: Response) => {
 
 router.get("/applications/:id", async (req, res) => {
   const app = await loadApplication(req.params.id);
-  const [docs, decisionRows] = await Promise.all([
+  const [docs, decisionRows, resolutionRows] = await Promise.all([
     db.select().from(documents).where(eq(documents.applicationId, app.id)),
     db.select().from(decisions).where(eq(decisions.applicationId, app.id)),
+    db.select().from(conflictResolutions).where(eq(conflictResolutions.applicationId, app.id)),
   ]);
-  res.json(toCaseDetail(app, docs, decisionRows));
+  res.json(toCaseDetail(app, docs, decisionRows, resolutionRows));
 });
 
 router.get("/applications/:id/comparables", async (req, res) => {
@@ -102,6 +109,101 @@ router.get("/applications/:id/comparables", async (req, res) => {
     db.select().from(historicalClaims),
   ]);
   res.json(findComparables(app, policies, claims));
+});
+
+// ---------------------------------------------------------------------------
+// Conflict resolution
+
+async function countOpenConflicts(app: ApplicationRow): Promise<number> {
+  const [docs, resolutions] = await Promise.all([
+    db.select().from(documents).where(eq(documents.applicationId, app.id)),
+    db.select().from(conflictResolutions).where(eq(conflictResolutions.applicationId, app.id)),
+  ]);
+  return docs.reduce((n, d) => n + openConflicts(d, app, resolutions).length, 0);
+}
+
+const resolveBody = z.object({
+  documentId: z.number().int().positive(),
+  field: z.enum(EXTRACTABLE_FIELDS),
+  choice: z.enum(RESOLUTION_CHOICES),
+  note: z.string().trim().max(500).optional(),
+  resolvedBy: z.string().trim().min(1).max(80),
+});
+
+const BOOLEAN_FIELDS = new Set(["mfa", "backupsTested", "certified"]);
+const STRING_FIELDS = new Set(["company", "sector"]);
+
+/** The document's value, checked so it can be written to the application. */
+function documentValueFor(field: string, value: unknown): string | number | boolean {
+  if (BOOLEAN_FIELDS.has(field)) {
+    if (typeof value === "boolean") return value;
+  } else if (STRING_FIELDS.has(field)) {
+    if (typeof value === "string" && value.trim()) {
+      if (field === "sector" && !SECTORS.includes(value as (typeof SECTORS)[number])) {
+        throw new HttpError(422, `"${value}" is not a sector we price; keep the form value or decline`);
+      }
+      return value.trim();
+    }
+  } else if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return Math.round(value);
+  }
+  throw new HttpError(422, "The document's value cannot be used for this field");
+}
+
+/**
+ * Settle one form/document disagreement. Taking the document's value updates
+ * the application, so the score and price move with it; either way the call is
+ * recorded with who made it and what it did to the price.
+ */
+router.post("/applications/:id/conflicts/resolve", async (req, res) => {
+  const body = resolveBody.safeParse(req.body);
+  if (!body.success) throw new HttpError(400, "Invalid resolution", z.flattenError(body.error));
+  const { documentId, field, choice, note, resolvedBy } = body.data;
+  const { id: appId } = await loadApplication(req.params.id);
+
+  const row = await db.transaction(async (tx) => {
+    // Lock the case so two underwriters cannot settle the same conflict differently.
+    const [app] = await tx.select().from(applications).where(eq(applications.id, appId)).for("update");
+    if (!app) throw new HttpError(404, "Application not found");
+    if (!DECIDABLE.includes(app.status)) throw new HttpError(409, `This case is already ${app.status}`);
+
+    const [doc] = await tx
+      .select()
+      .from(documents)
+      .where(and(eq(documents.id, documentId), eq(documents.applicationId, app.id)));
+    if (!doc) throw new HttpError(404, "Document not found on this case");
+    const resolutions = await tx.select().from(conflictResolutions).where(eq(conflictResolutions.applicationId, app.id));
+    const conflict = openConflicts(doc, app, resolutions).find((c) => c.field === field);
+    if (!conflict) throw new HttpError(409, "This conflict is already resolved");
+
+    const before = scoreApplication(factsOf(app));
+    let after = before;
+    if (choice === "document") {
+      const value = documentValueFor(field, conflict.documentValue);
+      const [updated] = await tx.update(applications).set({ [field]: value }).where(eq(applications.id, app.id)).returning();
+      after = scoreApplication(factsOf(updated));
+    }
+
+    const [inserted] = await tx
+      .insert(conflictResolutions)
+      .values({
+        applicationId: app.id,
+        documentId: doc.id,
+        field,
+        choice,
+        formValue: conflict.formValue,
+        documentValue: conflict.documentValue,
+        note: note || null,
+        scoreBefore: before.score,
+        scoreAfter: after.score,
+        premiumBefore: before.premium,
+        premiumAfter: after.premium,
+        resolvedBy,
+      })
+      .returning();
+    return inserted;
+  });
+  res.status(201).json(row);
 });
 
 // ---------------------------------------------------------------------------
@@ -142,6 +244,12 @@ router.post("/applications/:id/decision", async (req, res) => {
   }
 
   const { action, reason, adjustedPremium, decidedBy } = body.data;
+  if (action === "approve" || action === "adjust") {
+    const open = await countOpenConflicts(app);
+    if (open > 0) {
+      throw new HttpError(409, `Resolve ${open} document conflict${open === 1 ? "" : "s"} before approving`);
+    }
+  }
   // The stored price always comes from the shared scoring function, never from the client.
   const suggested = scoreApplication(factsOf(app)).premium;
   const finalPremium = action === "approve" ? suggested : action === "adjust" ? adjustedPremium! : null;
@@ -173,13 +281,15 @@ router.post("/applications/bulk-approve", async (req, res) => {
   if (!body.success) throw new HttpError(400, "Invalid request", z.flattenError(body.error));
   const { ids, decidedBy } = body.data;
 
-  const [apps, docs] = await Promise.all([
+  const [apps, docs, resolutions] = await Promise.all([
     db.select().from(applications).where(inArray(applications.id, ids)),
     db.select().from(documents).where(inArray(documents.applicationId, ids)),
+    db.select().from(conflictResolutions).where(inArray(conflictResolutions.applicationId, ids)),
   ]);
   const docsByApp = Map.groupBy(docs, (d) => d.applicationId);
+  const resolutionsByApp = Map.groupBy(resolutions, (r) => r.applicationId);
   const ready = apps
-    .map((a) => toQueueItem(a, docsByApp.get(a.id) ?? []))
+    .map((a) => toQueueItem(a, docsByApp.get(a.id) ?? [], resolutionsByApp.get(a.id) ?? []))
     .filter((i) => i.autoApproveReady);
 
   const approved: number[] = [];

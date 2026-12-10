@@ -1,5 +1,5 @@
 /** Browser-side mutations. Requests go to /api, which Next.js rewrites to the backend. */
-import type { DecisionAction, DocumentKind } from "@uwq/shared";
+import type { DecisionAction, DocumentKind, ExtractableField, ResolutionChoice } from "@uwq/shared";
 
 async function send<T>(path: string, init: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, init);
@@ -44,6 +44,13 @@ export function uploadDocument(id: number, kind: DocumentKind, file: File) {
   form.append("kind", kind);
   form.append("file", file);
   return send<{ id: number }>(`/applications/${id}/documents`, { method: "POST", body: form });
+}
+
+export function resolveConflict(
+  id: number,
+  body: { documentId: number; field: ExtractableField; choice: ResolutionChoice; note?: string; resolvedBy: string },
+) {
+  return send(`/applications/${id}/conflicts/resolve`, json(body));
 }
 
 export function retryExtraction(documentId: number) {
