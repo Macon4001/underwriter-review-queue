@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import {
   APPLICATION_STATUSES,
@@ -202,6 +202,53 @@ router.post("/applications/bulk-approve", async (req, res) => {
     }
   });
   res.json({ approved, skipped: ids.filter((id) => !approved.includes(id)) });
+});
+
+/** How long after a bulk approval it can still be undone. The UI offers 10 seconds; the rest is slack. */
+const UNDO_WINDOW_MS = 60_000;
+
+/**
+ * Undo a bulk approval: return the cases to pending and log the undo. The
+ * approval stays in the log, so the audit trail shows both. Only reverts a
+ * case whose latest entry is an approval by the same person inside the window.
+ */
+router.post("/applications/bulk-approve/undo", async (req, res) => {
+  const body = bulkBody.safeParse(req.body);
+  if (!body.success) throw new HttpError(400, "Invalid request", z.flattenError(body.error));
+  const { ids, decidedBy } = body.data;
+
+  const reverted: number[] = [];
+  await db.transaction(async (tx) => {
+    for (const id of ids) {
+      const [last] = await tx
+        .select()
+        .from(decisions)
+        .where(eq(decisions.applicationId, id))
+        .orderBy(desc(decisions.decidedAt), desc(decisions.id))
+        .limit(1);
+      const undoable =
+        last &&
+        last.action === "approve" &&
+        last.decidedBy === decidedBy &&
+        Date.now() - last.decidedAt.getTime() <= UNDO_WINDOW_MS;
+      if (!undoable) continue;
+      const updated = await tx
+        .update(applications)
+        .set({ status: "pending" })
+        .where(and(eq(applications.id, id), eq(applications.status, "approved")))
+        .returning({ id: applications.id });
+      if (updated.length === 0) continue;
+      await tx.insert(decisions).values({
+        applicationId: id,
+        action: "undo",
+        finalPremium: null,
+        reason: "Bulk approval undone; case returned to the queue",
+        decidedBy,
+      });
+      reverted.push(id);
+    }
+  });
+  res.json({ reverted, skipped: ids.filter((id) => !reverted.includes(id)) });
 });
 
 // ---------------------------------------------------------------------------

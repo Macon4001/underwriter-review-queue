@@ -60,7 +60,7 @@ export const decisions = pgTable(
     applicationId: integer("application_id")
       .notNull()
       .references(() => applications.id, { onDelete: "cascade" }),
-    action: text("action", { enum: ["approve", "adjust", "refer", "decline"] }).notNull(),
+    action: text("action", { enum: ["approve", "adjust", "refer", "decline", "undo"] }).notNull(),
     finalPremium: integer("final_premium"),
     reason: text("reason"),
     decidedBy: text("decided_by").notNull(),

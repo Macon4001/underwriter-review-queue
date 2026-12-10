@@ -1,11 +1,12 @@
-import type { DecisionAction, DecisionView } from "@uwq/shared";
+import type { DecisionView, LogAction } from "@uwq/shared";
 import { formatDateTime, formatGbp } from "@/lib/format";
 
-const ACTION_LABEL: Record<DecisionAction, string> = {
+const ACTION_LABEL: Record<LogAction, string> = {
   approve: "Approved at suggested price",
   adjust: "Approved with adjusted price",
   refer: "Referred to a senior underwriter",
   decline: "Declined",
+  undo: "Approval undone, back in the queue",
 };
 
 export function DecisionLog({ decisions }: { decisions: DecisionView[] }) {

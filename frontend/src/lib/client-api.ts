@@ -32,6 +32,13 @@ export function bulkApprove(ids: number[], decidedBy: string) {
   );
 }
 
+export function undoBulkApprove(ids: number[], decidedBy: string) {
+  return send<{ reverted: number[]; skipped: number[] }>(
+    "/applications/bulk-approve/undo",
+    json({ ids, decidedBy }),
+  );
+}
+
 export function uploadDocument(id: number, kind: DocumentKind, file: File) {
   const form = new FormData();
   form.append("kind", kind);
