@@ -75,8 +75,12 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
     return counts;
   }, [statusFiltered]);
 
+  // Two groups: cases that need a person, then routine cases that can be approved together.
+  const reviewRows = visible.filter((i) => !i.autoApproveReady);
   const ready = visible.filter((i) => i.autoApproveReady);
+  const ordered = [...reviewRows, ...ready];
   const selectedReady = ready.filter((i) => selected.has(i.id));
+  const allReadySelected = ready.length > 0 && selectedReady.length === ready.length;
   const filtersActive = query !== "" || band !== "all" || sector !== "all" || status !== "open";
 
   const stats = {
@@ -87,7 +91,16 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
   };
 
   // Keep the keyboard cursor in range as filters change.
-  const activeRow = Math.min(cursor, Math.max(0, visible.length - 1));
+  const activeRow = Math.min(cursor, Math.max(0, ordered.length - 1));
+
+  function toggle(id: number) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   // Keyboard: j/k move, Enter opens, x selects a ready row, / focuses search.
   useEffect(() => {
@@ -99,16 +112,16 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
         searchRef.current?.focus();
         return;
       }
-      if (visible.length === 0) return;
+      if (ordered.length === 0) return;
       if (e.key === "j" || e.key === "k") {
         e.preventDefault();
-        const next = Math.max(0, Math.min(visible.length - 1, activeRow + (e.key === "j" ? 1 : -1)));
+        const next = Math.max(0, Math.min(ordered.length - 1, activeRow + (e.key === "j" ? 1 : -1)));
         setCursor(next);
         rowRefs.current[next]?.scrollIntoView({ block: "nearest" });
       } else if (e.key === "Enter") {
-        router.push(`/cases/${visible[activeRow].id}`);
+        router.push(`/cases/${ordered[activeRow].id}`);
       } else if (e.key === "x") {
-        const item = visible[activeRow];
+        const item = ordered[activeRow];
         if (item.autoApproveReady) toggle(item.id);
       }
     };
@@ -116,11 +129,13 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  function toggle(id: number) {
+  function toggleAllReady() {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      for (const i of ready) {
+        if (allReadySelected) next.delete(i.id);
+        else next.add(i.id);
+      }
       return next;
     });
   }
@@ -160,6 +175,63 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
     setSector("all");
     setStatus("open");
   };
+
+  function renderRow(item: QueueItem, idx: number) {
+    const isSelected = item.autoApproveReady && selected.has(item.id);
+    return (
+      <tr
+        key={item.id}
+        ref={(el) => {
+          rowRefs.current[idx] = el;
+        }}
+        onClick={() => router.push(`/cases/${item.id}`)}
+        className={clsx(
+          "group cursor-pointer border-b border-line last:border-0",
+          isSelected
+            ? "bg-select-soft shadow-[inset_3px_0_0_var(--color-select)] hover:bg-select-line/50"
+            : "hover:bg-canvas",
+          idx === activeRow && (isSelected ? "outline outline-1 -outline-offset-1 outline-select" : "bg-canvas shadow-[inset_2px_0_0_var(--color-ink)]"),
+        )}
+      >
+        <td className="py-2 pl-4" onClick={(e) => e.stopPropagation()}>
+          {item.autoApproveReady ? (
+            <input
+              type="checkbox"
+              aria-label={`Select ${item.company} for bulk approval`}
+              checked={isSelected}
+              onChange={() => toggle(item.id)}
+              className="size-3.5 accent-select"
+            />
+          ) : null}
+        </td>
+        <td className="py-2 pr-3">
+          <Link
+            href={`/cases/${item.id}`}
+            onClick={(e) => e.stopPropagation()}
+            className="font-medium text-ink hover:underline"
+          >
+            {item.company}
+          </Link>
+        </td>
+        <td className="py-2 pr-3 text-ink-2">{item.sector}</td>
+        <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{formatInt(item.headcount)}</td>
+        <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{formatGbpShort(item.revenueGbp)}</td>
+        <td className="py-1.5 pr-3">
+          <div className="flex items-center gap-2">
+            <ScoreGauge score={item.score} size={38} />
+            <BandBadge band={item.band} />
+          </div>
+        </td>
+        <td className="py-2 pr-3 text-right font-medium tabular-nums">{formatGbp(item.premium)}</td>
+        <td className="py-2 pr-3">
+          <DocsCell item={item} />
+        </td>
+        <td className="py-2 pr-4">
+          <StatusPill status={item.status} />
+        </td>
+      </tr>
+    );
+  }
 
   return (
     <div className={clsx(isPending && "opacity-70 transition-opacity")}>
@@ -220,17 +292,6 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
         )}
 
         <div className="ml-auto flex items-center gap-2">
-          {ready.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                setSelected(selectedReady.length === ready.length ? new Set() : new Set(ready.map((i) => i.id)))
-              }
-              className="h-8 rounded-md border border-line-strong bg-surface px-3 hover:bg-canvas"
-            >
-              {selectedReady.length === ready.length ? "Clear selection" : `Select ${ready.length} ready`}
-            </button>
-          )}
           <button
             type="button"
             disabled={selectedReady.length === 0}
@@ -290,61 +351,40 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
             </tr>
           </thead>
           <tbody>
-            {visible.map((item, idx) => (
-              <tr
-                key={item.id}
-                ref={(el) => {
-                  rowRefs.current[idx] = el;
-                }}
-                onClick={() => router.push(`/cases/${item.id}`)}
-                className={clsx(
-                  "group cursor-pointer border-b border-line last:border-0 hover:bg-canvas",
-                  idx === activeRow && "bg-canvas shadow-[inset_2px_0_0_var(--color-ink)]",
-                )}
-              >
-                <td className="py-2 pl-4" onClick={(e) => e.stopPropagation()}>
-                  {item.autoApproveReady ? (
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${item.company} for bulk approval`}
-                      checked={selected.has(item.id)}
-                      onChange={() => toggle(item.id)}
-                      className="size-3.5 accent-ink"
-                    />
-                  ) : null}
+            {reviewRows.length > 0 && ready.length > 0 && (
+              <GroupHeader>
+                <td />
+                <td colSpan={8} className="py-1.5 pr-4">
+                  <span className="font-semibold text-ink">
+                    {status === "open" || status === "pending" ? "Needs review" : "Other cases"} ({reviewRows.length})
+                  </span>
+                  <span className="ml-2 text-ink-3">Sorted by what needs attention first</span>
                 </td>
-                <td className="py-2 pr-3">
-                  <Link
-                    href={`/cases/${item.id}`}
-                    onClick={(e) => e.stopPropagation()}
-                    className="font-medium text-ink hover:underline"
-                  >
-                    {item.company}
-                  </Link>
-                  {item.autoApproveReady && (
-                    <span className="ml-2 rounded bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-low ring-1 ring-line">
-                      ✓ Auto-approve ready
-                    </span>
+              </GroupHeader>
+            )}
+            {reviewRows.map((item, i) => renderRow(item, i))}
+            {ready.length > 0 && (
+              <GroupHeader>
+                <td className="py-1.5 pl-4">
+                  <TriStateCheckbox
+                    checked={allReadySelected}
+                    indeterminate={selectedReady.length > 0 && !allReadySelected}
+                    onChange={toggleAllReady}
+                    label={allReadySelected ? "Deselect all auto-approve ready cases" : `Select all ${ready.length} auto-approve ready cases`}
+                  />
+                </td>
+                <td colSpan={8} className="py-1.5 pr-4">
+                  <button type="button" onClick={toggleAllReady} className="font-semibold text-ink hover:underline">
+                    Auto-approve ready ({ready.length})
+                  </button>
+                  <span className="ml-2 text-ink-3">Low risk, documents complete, no conflicts</span>
+                  {selectedReady.length > 0 && (
+                    <span className="ml-3 font-medium text-select">{selectedReady.length} selected</span>
                   )}
                 </td>
-                <td className="py-2 pr-3 text-ink-2">{item.sector}</td>
-                <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{formatInt(item.headcount)}</td>
-                <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{formatGbpShort(item.revenueGbp)}</td>
-                <td className="py-1.5 pr-3">
-                  <div className="flex items-center gap-2">
-                    <ScoreGauge score={item.score} size={38} />
-                    <BandBadge band={item.band} />
-                  </div>
-                </td>
-                <td className="py-2 pr-3 text-right font-medium tabular-nums">{formatGbp(item.premium)}</td>
-                <td className="py-2 pr-3">
-                  <DocsCell item={item} />
-                </td>
-                <td className="py-2 pr-4">
-                  <StatusPill status={item.status} />
-                </td>
-              </tr>
-            ))}
+              </GroupHeader>
+            )}
+            {ready.map((item, i) => renderRow(item, reviewRows.length + i))}
           </tbody>
         </table>
 
@@ -485,4 +525,36 @@ function SortHeader({
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return <kbd className="rounded border border-line bg-surface px-1 font-mono text-[10px]">{children}</kbd>;
+}
+
+function GroupHeader({ children }: { children: React.ReactNode }) {
+  return <tr className="border-b border-line bg-canvas/70 text-[12px]">{children}</tr>;
+}
+
+/** Checkbox with a "some selected" state, as in Gmail's select-all. */
+function TriStateCheckbox({
+  checked,
+  indeterminate,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  indeterminate: boolean;
+  onChange: () => void;
+  label: string;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label={label}
+      checked={checked}
+      onChange={onChange}
+      className="size-3.5 accent-select"
+    />
+  );
 }

@@ -24,6 +24,11 @@
   --color-high-soft: #fde9dc;
   --color-refer: #b42335;
   --color-refer-soft: #fbe4e7;
+
+  /* Selection is UI state, not risk: a blue no band uses. */
+  --color-select: #2c5cc5;
+  --color-select-soft: #edf2fd;
+  --color-select-line: #c9d7f5;
 }
 
 html {
