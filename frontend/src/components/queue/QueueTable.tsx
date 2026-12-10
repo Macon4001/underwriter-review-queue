@@ -181,13 +181,25 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
       return next;
     });
     startTransition(() => router.refresh());
-    setToast({
-      id: Date.now(),
-      message:
-        `${cases(approved.length)} approved` +
-        (result.skipped.length ? ` · ${result.skipped.length} skipped, no longer ready` : ""),
-      onUndo: approved.length ? () => undoApproval(approved) : undefined,
-    });
+    const total = selectedItems.filter((i) => approved.includes(i.id)).reduce((sum, i) => sum + i.premium, 0);
+    const skipped = result.skipped.length;
+    setToast(
+      skipped === 0
+        ? {
+            id: Date.now(),
+            tone: "success",
+            title: `${cases(approved.length)} approved`,
+            description: `${formatGbp(total)} total premium, logged under ${underwriter}.`,
+            onUndo: () => undoApproval(approved),
+          }
+        : {
+            id: Date.now(),
+            tone: "warning",
+            title: `${approved.length} of ${ids.length} cases approved`,
+            description: `${cases(skipped)} skipped: no longer auto-approve ready; a document or status changed since you selected them.`,
+            onUndo: approved.length ? () => undoApproval(approved) : undefined,
+          },
+    );
   }
 
   async function undoApproval(ids: number[]) {
@@ -196,15 +208,28 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
       // Put them back in the selection so a mis-click can be fixed and re-approved.
       setSelected((prev) => new Set([...prev, ...reverted]));
       startTransition(() => router.refresh());
+      setToast(
+        reverted.length === ids.length
+          ? {
+              id: Date.now(),
+              tone: "info",
+              title: "Approval undone",
+              description: `${cases(reverted.length)} back in the queue and selected again, ready to review.`,
+            }
+          : {
+              id: Date.now(),
+              tone: "warning",
+              title: `Undid ${reverted.length} of ${ids.length} approvals`,
+              description: "The rest were changed since, or the undo window passed. Check their decision logs.",
+            },
+      );
+    } catch (err) {
       setToast({
         id: Date.now(),
-        message:
-          reverted.length === ids.length
-            ? `Undone: ${cases(reverted.length)} back in the queue`
-            : `Undid ${reverted.length} of ${ids.length}; the rest were already changed`,
+        tone: "error",
+        title: "Undo failed",
+        description: `${err instanceof Error ? err.message : "The server did not answer"}. The cases are still approved.`,
       });
-    } catch (err) {
-      setToast({ id: Date.now(), tone: "error", message: err instanceof Error ? err.message : "Undo failed" });
     }
   }
 

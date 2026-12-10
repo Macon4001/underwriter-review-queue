@@ -29,6 +29,20 @@
   --color-select: #2c5cc5;
   --color-select-soft: #edf2fd;
   --color-select-line: #c9d7f5;
+
+  /* Feedback tones for toasts: light fill, accented border and text. */
+  --color-success: #1f6f4c;
+  --color-success-soft: #eef8f2;
+  --color-success-line: #9fd3b8;
+  --color-info: #2c5cc5;
+  --color-info-soft: #f0f4fe;
+  --color-info-line: #b7c9f2;
+  --color-warning: #8f5a07;
+  --color-warning-soft: #fdf6e7;
+  --color-warning-line: #ecc97f;
+  --color-error: #a61e30;
+  --color-error-soft: #fdf0f2;
+  --color-error-line: #f0b3bc;
 }
 
 html {

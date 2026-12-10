@@ -3,18 +3,75 @@
 import clsx from "clsx";
 import { useEffect, useState } from "react";
 
+export type ToastTone = "success" | "info" | "warning" | "error";
+
 export interface ToastData {
   id: number;
-  message: string;
-  tone?: "neutral" | "error";
-  /** Shows an Undo button for `durationMs`. */
+  tone: ToastTone;
+  title: string;
+  /** Secondary line: what happened in detail, or what to do next. */
+  description?: string;
+  /** Shows an Undo button for the toast's duration. */
   onUndo?: () => Promise<void>;
   durationMs?: number;
 }
 
 /**
- * Bottom-of-screen message. With `onUndo`, it shows an Undo button and a
- * shrinking bar for the undo window; hovering pauses the countdown.
+ * Light fill, accented border and title per tone. Colour is never the only
+ * signal: each tone also has its own icon and a title that says what happened.
+ */
+const TONE: Record<
+  ToastTone,
+  { box: string; title: string; icon: string; iconBox: string; bar: string; button: string; label: string }
+> = {
+  success: {
+    box: "bg-success-soft border-success-line",
+    title: "text-success",
+    icon: "✓",
+    iconBox: "bg-success text-white",
+    bar: "bg-success",
+    button: "text-success border-success-line hover:bg-success/10",
+    label: "Success",
+  },
+  info: {
+    box: "bg-info-soft border-info-line",
+    title: "text-info",
+    icon: "i",
+    iconBox: "bg-info text-white font-serif italic",
+    bar: "bg-info",
+    button: "text-info border-info-line hover:bg-info/10",
+    label: "Information",
+  },
+  warning: {
+    box: "bg-warning-soft border-warning-line",
+    title: "text-warning",
+    icon: "!",
+    iconBox: "bg-warning text-white",
+    bar: "bg-warning",
+    button: "text-warning border-warning-line hover:bg-warning/10",
+    label: "Warning",
+  },
+  error: {
+    box: "bg-error-soft border-error-line",
+    title: "text-error",
+    icon: "✕",
+    iconBox: "bg-error text-white",
+    bar: "bg-error",
+    button: "text-error border-error-line hover:bg-error/10",
+    label: "Error",
+  },
+};
+
+const DEFAULT_DURATION: Record<ToastTone, number> = {
+  success: 5_000,
+  info: 5_000,
+  warning: 8_000,
+  error: 10_000,
+};
+
+/**
+ * Bottom-of-screen message. With `onUndo` it shows an Undo button for 10
+ * seconds; a thin bar shows the time left. Hovering pauses the countdown.
  */
 export function Toast({
   toast,
@@ -26,10 +83,12 @@ export function Toast({
   /** Sit higher when the selection bar is on screen. */
   raised?: boolean;
 }) {
-  const duration = toast.durationMs ?? (toast.onUndo ? 10_000 : 4_000);
+  const tone = TONE[toast.tone];
+  const duration = toast.durationMs ?? (toast.onUndo ? 10_000 : DEFAULT_DURATION[toast.tone]);
   const [remaining, setRemaining] = useState(duration);
   const [paused, setPaused] = useState(false);
   const [undoing, setUndoing] = useState(false);
+  const urgent = toast.tone === "error" || toast.tone === "warning";
 
   useEffect(() => {
     if (paused || undoing) return;
@@ -44,19 +103,31 @@ export function Toast({
 
   return (
     <div
-      role="status"
-      aria-live="polite"
+      role={urgent ? "alert" : "status"}
+      aria-live={urgent ? "assertive" : "polite"}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       className={clsx(
-        "fixed left-1/2 z-40 w-[min(440px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-lg shadow-xl",
+        "fixed left-1/2 z-40 w-[min(460px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-lg border shadow-[0_8px_24px_rgba(0,0,0,0.08)]",
         "animate-[toast-in_180ms_ease-out]",
         raised ? "bottom-20" : "bottom-6",
-        toast.tone === "error" ? "bg-refer text-white" : "bg-ink text-white",
+        tone.box,
       )}
     >
-      <div className="flex items-center gap-3 px-4 py-3">
-        <p className="flex-1">{toast.message}</p>
+      <div className="flex items-start gap-3 px-4 py-3">
+        <span
+          aria-hidden
+          className={clsx("mt-px grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold", tone.iconBox)}
+        >
+          {tone.icon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className={clsx("font-semibold", tone.title)}>
+            <span className="sr-only">{tone.label}: </span>
+            {toast.title}
+          </p>
+          {toast.description && <p className="mt-0.5 text-[12px] leading-[18px] text-ink-2">{toast.description}</p>}
+        </div>
         {toast.onUndo && (
           <button
             type="button"
@@ -69,23 +140,29 @@ export function Toast({
                 onDismiss();
               }
             }}
-            className="rounded-md px-2.5 py-1 font-semibold text-white underline-offset-2 ring-1 ring-white/30 hover:bg-white/10 disabled:opacity-60"
+            className={clsx(
+              "shrink-0 rounded-md border bg-surface px-2.5 py-1 font-semibold disabled:opacity-60",
+              tone.button,
+            )}
           >
             {undoing ? "Undoing…" : "Undo"}
           </button>
         )}
-        <button type="button" onClick={onDismiss} aria-label="Dismiss" className="px-1 text-white/60 hover:text-white">
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss"
+          className="-mr-1 shrink-0 rounded px-1 text-ink-3 hover:bg-black/5 hover:text-ink"
+        >
           ✕
         </button>
       </div>
-      {toast.onUndo && (
-        <div className="h-0.5 bg-white/15" aria-hidden>
-          <div
-            className="h-full bg-white/70 transition-[width] duration-100 ease-linear"
-            style={{ width: `${Math.max(0, (remaining / duration) * 100)}%` }}
-          />
-        </div>
-      )}
+      <div className="h-[3px] bg-black/5" aria-hidden>
+        <div
+          className={clsx("h-full opacity-60 transition-[width] duration-100 ease-linear", tone.bar)}
+          style={{ width: `${Math.max(0, (remaining / duration) * 100)}%` }}
+        />
+      </div>
     </div>
   );
 }
