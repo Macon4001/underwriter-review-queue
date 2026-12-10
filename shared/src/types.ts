@@ -8,6 +8,10 @@ export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
 export const DECISION_ACTIONS = ["approve", "adjust", "refer", "decline"] as const;
 export type DecisionAction = (typeof DECISION_ACTIONS)[number];
 
+/** Everything that can appear in a case's decision log: decisions plus an undone bulk approval. */
+export const LOG_ACTIONS = [...DECISION_ACTIONS, "undo"] as const;
+export type LogAction = (typeof LOG_ACTIONS)[number];
+
 /** Actions that cannot be recorded without a written reason. */
 export const REASON_REQUIRED: readonly DecisionAction[] = ["adjust", "decline"];
 
@@ -47,7 +51,7 @@ export interface DocumentView {
 
 export interface DecisionView {
   id: number;
-  action: DecisionAction;
+  action: LogAction;
   finalPremium: number | null;
   reason: string | null;
   decidedBy: string;

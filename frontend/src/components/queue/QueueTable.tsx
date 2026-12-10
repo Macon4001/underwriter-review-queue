@@ -8,8 +8,10 @@ import { BANDS, SECTORS, type Band, type QueueItem } from "@uwq/shared";
 import { BandBadge } from "@/components/BandBadge";
 import { ScoreGauge } from "@/components/ScoreGauge";
 import { StatusPill } from "@/components/StatusPill";
-import { BarButton, SelectionBar } from "./SelectionBar";
-import { bulkApprove } from "@/lib/client-api";
+import { Toast, type ToastData } from "@/components/Toast";
+import { BulkApproveDialog } from "./BulkApproveDialog";
+import { SelectionBar } from "./SelectionBar";
+import { bulkApprove, undoBulkApprove } from "@/lib/client-api";
 import { formatGbp, formatGbpShort, formatInt } from "@/lib/format";
 import { useUnderwriter } from "@/lib/underwriter";
 
@@ -44,7 +46,7 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
   const [cursor, setCursor] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [showSelected, setShowSelected] = useState(false);
-  const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [toast, setToast] = useState<ToastData | null>(null);
   const [isPending, startTransition] = useTransition();
   const searchRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
@@ -164,23 +166,45 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
     );
   }
 
-  async function approveSelected() {
-    const ids = selectedItems.map((i) => i.id);
-    setNotice(null);
+  const cases = (n: number) => `${n} case${n === 1 ? "" : "s"}`;
+
+  /** Called by the review dialog; errors propagate so the dialog can show them. */
+  async function approveIds(ids: number[]) {
+    const result = await bulkApprove(ids, underwriter);
+    const approved = result.approved;
+    setConfirming(false);
+    setShowSelected(false);
+    // Cases left out in the dialog stay selected.
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of approved) next.delete(id);
+      return next;
+    });
+    startTransition(() => router.refresh());
+    setToast({
+      id: Date.now(),
+      message:
+        `${cases(approved.length)} approved` +
+        (result.skipped.length ? ` · ${result.skipped.length} skipped, no longer ready` : ""),
+      onUndo: approved.length ? () => undoApproval(approved) : undefined,
+    });
+  }
+
+  async function undoApproval(ids: number[]) {
     try {
-      const result = await bulkApprove(ids, underwriter);
-      setSelected(new Set());
-      setConfirming(false);
-      setShowSelected(false);
-      setNotice({
-        kind: "ok",
-        text: `Approved ${result.approved.length} case${result.approved.length === 1 ? "" : "s"} at the suggested price.${
-          result.skipped.length ? ` ${result.skipped.length} skipped: no longer auto-approve ready.` : ""
-        }`,
-      });
+      const { reverted } = await undoBulkApprove(ids, underwriter);
+      // Put them back in the selection so a mis-click can be fixed and re-approved.
+      setSelected((prev) => new Set([...prev, ...reverted]));
       startTransition(() => router.refresh());
+      setToast({
+        id: Date.now(),
+        message:
+          reverted.length === ids.length
+            ? `Undone: ${cases(reverted.length)} back in the queue`
+            : `Undid ${reverted.length} of ${ids.length}; the rest were already changed`,
+      });
     } catch (err) {
-      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Bulk approve failed" });
+      setToast({ id: Date.now(), tone: "error", message: err instanceof Error ? err.message : "Undo failed" });
     }
   }
 
@@ -305,21 +329,7 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
             Clear filters
           </button>
         )}
-
       </div>
-
-
-      {notice && selectedItems.length === 0 && (
-        <p
-          role="status"
-          className={clsx(
-            "fixed bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-md px-4 py-2.5 shadow-lg",
-            notice.kind === "ok" ? "bg-low-soft text-low" : "bg-refer-soft text-refer",
-          )}
-        >
-          {notice.text}
-        </p>
-      )}
 
       {showingSelected && (
         <div className="mb-3 flex items-center gap-3 rounded-md bg-select-soft px-3 py-2 text-select ring-1 ring-select-line">
@@ -426,20 +436,20 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
           setConfirming(false);
         }}
         onReview={() => setConfirming(true)}
-      >
-        {confirming ? (
-          <div className="flex items-center gap-2" role="group" aria-label="Confirm bulk approval">
-            <span className="mr-1 font-medium">
-              Approve {selectedItems.length} case{selectedItems.length === 1 ? "" : "s"},{" "}
-              {formatGbp(selectedItems.reduce((s, i) => s + i.premium, 0))} total premium?
-            </span>
-            <BarButton onClick={() => setConfirming(false)}>Cancel</BarButton>
-            <button type="button" onClick={approveSelected} className="h-9 rounded-md bg-ink px-4 font-medium text-white hover:bg-ink/90">
-              Approve {selectedItems.length} case{selectedItems.length === 1 ? "" : "s"}
-            </button>
-          </div>
-        ) : undefined}
-      </SelectionBar>
+      />
+
+      {confirming && selectedItems.length > 0 && (
+        <BulkApproveDialog items={selectedItems} onCancel={() => setConfirming(false)} onApprove={approveIds} />
+      )}
+
+      {toast && (
+        <Toast
+          key={toast.id}
+          toast={toast}
+          raised={selectedItems.length > 0}
+          onDismiss={() => setToast((t) => (t?.id === toast.id ? null : t))}
+        />
+      )}
     </div>
   );
 }
