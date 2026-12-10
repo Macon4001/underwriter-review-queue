@@ -37,3 +37,13 @@ export function signed(n: number): string {
   if (n < 0) return `−${Math.abs(n)}`;
   return "0";
 }
+
+/** "2h ago", "3 days ago": how long a case has been waiting. */
+export function formatAge(iso: string, now = Date.now()): string {
+  const mins = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
+  if (mins < 60) return mins <= 1 ? "Just now" : `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "Yesterday" : `${days} days ago`;
+}
