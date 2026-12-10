@@ -77,8 +77,8 @@ export function PriceStrip({
           <p className="mt-0.5 text-[12px] text-ink-2">
             {showWhatIf ? (
               <>
-                What-if <strong className="tabular-nums text-ink">{formatGbp(whatIf)}</strong> ({whatIfDelta > 0 ? "+" : ""}
-                {whatIfDelta}%)
+                What-if <strong className="tabular-nums text-ink">{formatGbp(whatIf)}</strong>{" "}
+                <DeltaChip pct={whatIfDelta} />
               </>
             ) : (
               position.sentence
@@ -122,7 +122,7 @@ export function PriceStrip({
         >
           {/* Middle half band + median */}
           <rect x={x(q1)} y={PILL_ROW_2 + PILL_H + 8} width={Math.max(x(q3) - x(q1), 2)} height={AXIS_Y - (PILL_ROW_2 + PILL_H + 8)} rx={4} fill="var(--color-chart-band)" />
-          <line x1={x(medianPremium)} x2={x(medianPremium)} y1={PILL_ROW_2 + PILL_H + 8} y2={AXIS_Y} stroke="var(--color-ink-2)" strokeWidth={1.5} />
+          <line x1={x(medianPremium)} x2={x(medianPremium)} y1={PILL_ROW_2 + PILL_H + 8} y2={AXIS_Y} stroke="var(--color-ink-2)" strokeWidth={2} strokeDasharray="0.1 5" strokeLinecap="round" />
           <text
             x={x(medianPremium)}
             y={PILL_ROW_2 + PILL_H + 20}
@@ -253,9 +253,19 @@ function PositionChip({ position }: { position: Position }) {
   const { kind, pct } = position;
   const text = Math.abs(pct) < 3 ? "At median" : `${Math.abs(pct)}% ${pct > 0 ? "above" : "below"} median`;
   const arrow = Math.abs(pct) < 3 ? "=" : pct > 0 ? "▲" : "▼";
-  const tone = kind === "within" ? "bg-mist text-ink" : "bg-select-soft text-select";
+  // Colour says how far from normal the price is; arrow and words carry the same meaning.
+  const tone =
+    Math.abs(pct) < 3
+      ? "border-success-line bg-success-soft text-success"
+      : kind === "above"
+        ? "border-high bg-high text-white"
+        : kind === "below"
+          ? "border-select bg-select text-white"
+          : pct > 0
+            ? "border-warning-line bg-warning-soft text-warning"
+            : "border-info-line bg-info-soft text-info";
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${tone}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${tone}`}>
       <span aria-hidden className="text-[9px]">
         {arrow}
       </span>
@@ -341,4 +351,18 @@ function niceScale(min: number, max: number) {
 function formatTick(v: number): string {
   if (v >= 1_000) return `£${+(v / 1_000).toFixed(2)}k`;
   return `£${v}`;
+}
+
+function DeltaChip({ pct }: { pct: number }) {
+  const tone =
+    pct === 0 ? "border-line bg-mist text-ink-2" : pct > 0 ? "border-warning-line bg-warning-soft text-warning" : "border-success-line bg-success-soft text-success";
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-px align-middle text-[11px] font-bold tabular-nums ${tone}`}>
+      <span aria-hidden className="text-[9px]">
+        {pct > 0 ? "▲" : pct < 0 ? "▼" : "="}
+      </span>
+      {pct > 0 ? "+" : ""}
+      {pct}%
+    </span>
+  );
 }
