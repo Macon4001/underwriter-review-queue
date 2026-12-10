@@ -30,6 +30,7 @@ import { factsOf, findComparables, openConflicts, sortByAttention, toCaseDetail,
 import { extractFacts, extractionProvider } from "./lib/extraction";
 import { renderQuestionnaire } from "./lib/forms";
 import { readStoredFile, resolveStoragePath, safeFilename, saveFile } from "./lib/storage";
+import { seedDemo } from "./seed/seed";
 
 export const router = Router();
 
@@ -110,6 +111,33 @@ router.get("/applications/:id/comparables", async (req, res) => {
     db.select().from(historicalClaims),
   ]);
   res.json(findComparables(app, policies, claims));
+});
+
+// ---------------------------------------------------------------------------
+// Demo reset
+
+/**
+ * Put the demo data back. There is no auth, so this is off in production unless
+ * DEMO_RESET=on, and DEMO_RESET=off turns it off anywhere.
+ */
+function demoResetEnabled(): boolean {
+  const flag = process.env.DEMO_RESET;
+  if (flag === "off") return false;
+  return flag === "on" || process.env.NODE_ENV !== "production";
+}
+
+let resetting = false;
+
+router.post("/demo/reset", async (_req, res) => {
+  if (!demoResetEnabled()) throw new HttpError(403, "Demo reset is turned off on this server");
+  if (resetting) throw new HttpError(409, "A reset is already running");
+  resetting = true;
+  try {
+    const summary = await seedDemo();
+    res.json(summary);
+  } finally {
+    resetting = false;
+  }
 });
 
 // ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { Geist_Mono, Mulish } from "next/font/google";
+import { ResetDemoButton } from "@/components/ResetDemoButton";
 import { UnderwriterBadge } from "@/components/UnderwriterBadge";
 import "./globals.css";
 
@@ -42,7 +43,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               </Link>
             </nav>
             <span className="hidden text-ink-3 md:inline">Underwriting · Cyber, UK startups</span>
-            <div className="ml-auto">
+            <div className="ml-auto flex items-center gap-3">
+              <ResetDemoButton />
               <UnderwriterBadge />
             </div>
           </div>

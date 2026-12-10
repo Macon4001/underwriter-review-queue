@@ -56,3 +56,7 @@ export function resolveConflict(
 export function retryExtraction(documentId: number) {
   return send(`/documents/${documentId}/retry`, { method: "POST" });
 }
+
+export function resetDemo() {
+  return send<{ applications: number; documents: number }>("/demo/reset", { method: "POST" });
+}

@@ -7,7 +7,8 @@
  * more often, healthcare and fintech hold more sensitive data, and bigger
  * record counts mean bigger claims.
  *
- * Run: npm run db:seed (wipes and recreates all rows and seed documents).
+ * Run: npm run db:seed, or the "Reset demo" button (POST /api/demo/reset).
+ * Either way it wipes and recreates all rows and seed documents.
  */
 import { rm } from "node:fs/promises";
 import path from "node:path";
@@ -17,7 +18,7 @@ import {
   scoreApplication,
   type ApplicationFacts,
 } from "@uwq/shared";
-import { db, sql } from "../db/client";
+import { db } from "../db/client";
 import {
   applications,
   decisions,
@@ -30,7 +31,10 @@ import { renderProposal, renderQuestionnaire } from "../lib/forms";
 import { STORAGE_ROOT, saveFile } from "../lib/storage";
 import { createRandom, type Random } from "./random";
 
-const rand = createRandom(20261210);
+const SEED = 20261210;
+// Recreated at the start of every run, so a reset in a long-running API process
+// produces exactly the same data as `npm run db:seed`.
+let rand = createRandom(SEED);
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date("2026-12-10T09:00:00Z").getTime();
 
@@ -276,8 +280,19 @@ function claimRows(policies: PolicyForClaims[], count = 60) {
 
 const UNDERWRITERS = ["Priya Shah", "Tom Okafor", "Elena Rossi"];
 
-async function main() {
-  console.log("Resetting tables and seed documents…");
+export interface SeedSummary {
+  applications: number;
+  bands: Record<string, number>;
+  documents: number;
+  policies: number;
+  claims: number;
+  noMfaShareOfPolicies: number;
+  noMfaShareOfClaims: number;
+}
+
+/** Wipe every table and stored upload, then recreate the deterministic demo data. */
+export async function seedDemo(): Promise<SeedSummary> {
+  rand = createRandom(SEED);
   await db.execute(
     dsql`truncate table conflict_resolutions, decisions, documents, applications, historical_claims, historical_policies restart identity cascade`,
   );
@@ -372,19 +387,13 @@ async function main() {
   }, {});
   const noMfa = insertedPolicies.filter((p) => !p.mfa);
   const noMfaClaims = claims.filter((c) => noMfa.some((p) => p.id === c.policyId)).length;
-  console.log(
-    `Seeded ${plans.length} applications (${Object.entries(bands)
-      .map(([b, n]) => `${n} ${b}`)
-      .join(", ")}), ${docCount} documents, ${insertedPolicies.length} policies, ${claims.length} claims.`,
-  );
-  console.log(
-    `Story check: policies without MFA are ${Math.round((noMfa.length / insertedPolicies.length) * 100)}% of history but made ${Math.round((noMfaClaims / claims.length) * 100)}% of claims.`,
-  );
+  return {
+    applications: plans.length,
+    bands,
+    documents: docCount,
+    policies: insertedPolicies.length,
+    claims: claims.length,
+    noMfaShareOfPolicies: noMfa.length / insertedPolicies.length,
+    noMfaShareOfClaims: noMfaClaims / claims.length,
+  };
 }
-
-main()
-  .catch((err) => {
-    console.error(err);
-    process.exitCode = 1;
-  })
-  .finally(() => sql.end());

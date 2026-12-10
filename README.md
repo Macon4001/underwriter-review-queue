@@ -87,6 +87,7 @@ npm test        # scoring and conflict tests
 | `POST /api/applications/:id/documents` | Upload a PDF (`file`, `kind`); extraction runs in the background |
 | `POST /api/applications/:id/decision` | `approve`, `adjust`, `refer` or `decline`; a reason is required for adjust and decline |
 | `POST /api/applications/:id/conflicts/resolve` | Settle one form/document disagreement: keep the form value, or take the document's (updates the case and re-prices it) |
+| `POST /api/demo/reset` | Wipe and reseed the demo data (the **Reset demo** button). On by default outside production; `DEMO_RESET=off` disables it, `DEMO_RESET=on` allows it in production |
 | `POST /api/applications/bulk-approve` | Approve cases that are still auto-approve ready |
 | `POST /api/quote/preview` | Score and price for any set of facts |
 | `POST /api/documents/:id/retry` | Re-run a failed extraction |
@@ -106,6 +107,8 @@ The server always prices approvals with the shared function and never trusts a p
 4. Check **Price context**: the price against comparable past policies and how often they claimed.
 5. On a low-risk case, download the sample contradicting questionnaire and upload it. A conflict flag appears and the case leaves auto-approve.
 6. Decline with a reason and see it in the decision log.
+
+To run the demo again from the start, use **Reset demo** in the header (or `npm run db:seed`). Both produce exactly the same data.
 
 Keyboard shortcuts in the queue: `j`/`k` move, `Enter` opens, `x` selects a ready case, `/` searches.
 
