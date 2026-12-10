@@ -8,6 +8,7 @@ import { BANDS, SECTORS, type Band, type QueueItem } from "@uwq/shared";
 import { BandBadge } from "@/components/BandBadge";
 import { ScoreGauge } from "@/components/ScoreGauge";
 import { StatusPill } from "@/components/StatusPill";
+import { BarButton, SelectionBar } from "./SelectionBar";
 import { bulkApprove } from "@/lib/client-api";
 import { formatGbp, formatGbpShort, formatInt } from "@/lib/format";
 import { useUnderwriter } from "@/lib/underwriter";
@@ -42,16 +43,24 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [cursor, setCursor] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  const [showSelected, setShowSelected] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
   const searchRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
 
+  // Selection survives filtering (as in Gmail); only cases that are still ready count.
+  const selectedItems = useMemo(
+    () => items.filter((i) => i.autoApproveReady && selected.has(i.id)),
+    [items, selected],
+  );
+  const showingSelected = showSelected && selectedItems.length > 0;
+
   const statusFiltered = useMemo(() => items.filter((i) => matchesStatus(i, status)), [items, status]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const rows = statusFiltered.filter(
+    const rows = showingSelected ? selectedItems : statusFiltered.filter(
       (i) =>
         (band === "all" || i.band === band) &&
         (sector === "all" || i.sector === sector) &&
@@ -67,7 +76,7 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
       const cmp = typeof va === "string" ? va.localeCompare(vb as string) : va - (vb as number);
       return cmp * sort.dir || a.id - b.id;
     });
-  }, [statusFiltered, band, sector, query, sort]);
+  }, [statusFiltered, band, sector, query, sort, showingSelected, selectedItems]);
 
   const bandCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -107,6 +116,11 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.closest("input, select, textarea, [contenteditable]") || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape" && selected.size > 0) {
+        setConfirming(false);
+        setSelected(new Set());
+        return;
+      }
       if (e.key === "/") {
         e.preventDefault();
         searchRef.current?.focus();
@@ -151,12 +165,13 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
   }
 
   async function approveSelected() {
-    const ids = selectedReady.map((i) => i.id);
+    const ids = selectedItems.map((i) => i.id);
     setNotice(null);
     try {
       const result = await bulkApprove(ids, underwriter);
       setSelected(new Set());
       setConfirming(false);
+      setShowSelected(false);
       setNotice({
         kind: "ok",
         text: `Approved ${result.approved.length} case${result.approved.length === 1 ? "" : "s"} at the suggested price.${
@@ -234,7 +249,7 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
   }
 
   return (
-    <div className={clsx(isPending && "opacity-70 transition-opacity")}>
+    <div className={clsx("pb-20", isPending && "opacity-70 transition-opacity")}>
       {/* At a glance */}
       <section aria-label="Queue summary" className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Pending" value={stats.pending} hint="awaiting a decision" />
@@ -291,45 +306,30 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
           </button>
         )}
 
-        <div className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            disabled={selectedReady.length === 0}
-            onClick={() => setConfirming(true)}
-            className="h-8 rounded-md bg-ink px-3 font-medium text-white disabled:cursor-not-allowed disabled:opacity-30"
-          >
-            Approve {selectedReady.length || ""} selected
-          </button>
-        </div>
       </div>
 
-      {confirming && selectedReady.length > 0 && (
-        <div role="alertdialog" aria-label="Confirm bulk approval" className="mb-3 flex items-center gap-3 rounded-lg border border-line-strong bg-surface px-4 py-3">
-          <p className="flex-1">
-            Approve <strong>{selectedReady.length}</strong> low-risk case{selectedReady.length === 1 ? "" : "s"} at their
-            suggested premiums, totalling{" "}
-            <strong>{formatGbp(selectedReady.reduce((s, i) => s + i.premium, 0))}</strong>? Each is logged as approved by{" "}
-            {underwriter}.
-          </p>
-          <button type="button" onClick={() => setConfirming(false)} className="h-8 rounded-md px-3 hover:bg-canvas">
-            Cancel
-          </button>
-          <button type="button" onClick={approveSelected} className="h-8 rounded-md bg-ink px-3 font-medium text-white">
-            Approve {selectedReady.length}
-          </button>
-        </div>
-      )}
 
-      {notice && (
+      {notice && selectedItems.length === 0 && (
         <p
           role="status"
           className={clsx(
-            "mb-3 rounded-md px-3 py-2",
+            "fixed bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-md px-4 py-2.5 shadow-lg",
             notice.kind === "ok" ? "bg-low-soft text-low" : "bg-refer-soft text-refer",
           )}
         >
           {notice.text}
         </p>
+      )}
+
+      {showingSelected && (
+        <div className="mb-3 flex items-center gap-3 rounded-md bg-select-soft px-3 py-2 text-select ring-1 ring-select-line">
+          <span>
+            Showing only the <strong>{selectedItems.length}</strong> selected case{selectedItems.length === 1 ? "" : "s"}. Other filters are paused.
+          </span>
+          <button type="button" onClick={() => setShowSelected(false)} className="ml-auto font-medium underline underline-offset-2">
+            Show all
+          </button>
+        </div>
       )}
 
       {/* Table */}
@@ -414,8 +414,32 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
 
       <p className="mt-3 text-[11px] text-ink-3">
         Sorted by what needs attention first. Keys: <Kbd>j</Kbd> <Kbd>k</Kbd> move, <Kbd>Enter</Kbd> open,{" "}
-        <Kbd>x</Kbd> select a ready case, <Kbd>/</Kbd> search.
+        <Kbd>x</Kbd> select a ready case, <Kbd>Esc</Kbd> clear selection, <Kbd>/</Kbd> search.
       </p>
+
+      <SelectionBar
+        selected={selectedItems}
+        showingSelected={showingSelected}
+        onToggleShowSelected={() => setShowSelected((v) => !v)}
+        onClear={() => {
+          setSelected(new Set());
+          setConfirming(false);
+        }}
+        onReview={() => setConfirming(true)}
+      >
+        {confirming ? (
+          <div className="flex items-center gap-2" role="group" aria-label="Confirm bulk approval">
+            <span className="mr-1 font-medium">
+              Approve {selectedItems.length} case{selectedItems.length === 1 ? "" : "s"},{" "}
+              {formatGbp(selectedItems.reduce((s, i) => s + i.premium, 0))} total premium?
+            </span>
+            <BarButton onClick={() => setConfirming(false)}>Cancel</BarButton>
+            <button type="button" onClick={approveSelected} className="h-9 rounded-md bg-ink px-4 font-medium text-white hover:bg-ink/90">
+              Approve {selectedItems.length} case{selectedItems.length === 1 ? "" : "s"}
+            </button>
+          </div>
+        ) : undefined}
+      </SelectionBar>
     </div>
   );
 }
