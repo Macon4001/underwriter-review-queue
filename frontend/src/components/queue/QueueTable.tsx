@@ -1,0 +1,488 @@
+"use client";
+
+import clsx from "clsx";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { BANDS, SECTORS, type Band, type QueueItem } from "@uwq/shared";
+import { BandBadge } from "@/components/BandBadge";
+import { ScoreGauge } from "@/components/ScoreGauge";
+import { StatusPill } from "@/components/StatusPill";
+import { bulkApprove } from "@/lib/client-api";
+import { formatGbp, formatGbpShort, formatInt } from "@/lib/format";
+import { useUnderwriter } from "@/lib/underwriter";
+
+type StatusFilter = "open" | "pending" | "referred" | "approved" | "declined" | "all";
+type SortKey = "attention" | "company" | "sector" | "headcount" | "revenueGbp" | "score" | "premium" | "docs";
+
+const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
+  { value: "open", label: "Open (pending + referred)" },
+  { value: "pending", label: "Pending" },
+  { value: "referred", label: "Referred" },
+  { value: "approved", label: "Approved" },
+  { value: "declined", label: "Declined" },
+  { value: "all", label: "All statuses" },
+];
+
+const matchesStatus = (item: QueueItem, f: StatusFilter) =>
+  f === "all" ? true : f === "open" ? item.status === "pending" || item.status === "referred" : item.status === f;
+
+const needsThought = (i: QueueItem) =>
+  i.status === "pending" &&
+  (i.band === "Refer" || i.band === "High" || i.conflictCount > 0 || i.missingDocuments.length > 0);
+
+export function QueueTable({ items }: { items: QueueItem[] }) {
+  const router = useRouter();
+  const underwriter = useUnderwriter();
+  const [query, setQuery] = useState("");
+  const [band, setBand] = useState<Band | "all">("all");
+  const [status, setStatus] = useState<StatusFilter>("open");
+  const [sector, setSector] = useState<string>("all");
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "attention", dir: 1 });
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [cursor, setCursor] = useState(0);
+  const [confirming, setConfirming] = useState(false);
+  const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [isPending, startTransition] = useTransition();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
+
+  const statusFiltered = useMemo(() => items.filter((i) => matchesStatus(i, status)), [items, status]);
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const rows = statusFiltered.filter(
+      (i) =>
+        (band === "all" || i.band === band) &&
+        (sector === "all" || i.sector === sector) &&
+        (!needle || i.company.toLowerCase().includes(needle) || i.sector.toLowerCase().includes(needle)),
+    );
+    if (sort.key === "attention") return rows; // server order: what needs attention first
+    const key = sort.key;
+    const value = (i: QueueItem): number | string =>
+      key === "docs" ? i.missingDocuments.length * 10 + i.conflictCount : i[key as Exclude<SortKey, "attention" | "docs">];
+    return [...rows].sort((a, b) => {
+      const va = value(a);
+      const vb = value(b);
+      const cmp = typeof va === "string" ? va.localeCompare(vb as string) : va - (vb as number);
+      return cmp * sort.dir || a.id - b.id;
+    });
+  }, [statusFiltered, band, sector, query, sort]);
+
+  const bandCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const i of statusFiltered) counts[i.band] = (counts[i.band] ?? 0) + 1;
+    return counts;
+  }, [statusFiltered]);
+
+  const ready = visible.filter((i) => i.autoApproveReady);
+  const selectedReady = ready.filter((i) => selected.has(i.id));
+  const filtersActive = query !== "" || band !== "all" || sector !== "all" || status !== "open";
+
+  const stats = {
+    pending: items.filter((i) => i.status === "pending").length,
+    needsThought: items.filter(needsThought).length,
+    ready: items.filter((i) => i.autoApproveReady).length,
+    referred: items.filter((i) => i.status === "referred").length,
+  };
+
+  // Keep the keyboard cursor in range as filters change.
+  const activeRow = Math.min(cursor, Math.max(0, visible.length - 1));
+
+  // Keyboard: j/k move, Enter opens, x selects a ready row, / focuses search.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.closest("input, select, textarea, [contenteditable]") || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+      if (visible.length === 0) return;
+      if (e.key === "j" || e.key === "k") {
+        e.preventDefault();
+        const next = Math.max(0, Math.min(visible.length - 1, activeRow + (e.key === "j" ? 1 : -1)));
+        setCursor(next);
+        rowRefs.current[next]?.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter") {
+        router.push(`/cases/${visible[activeRow].id}`);
+      } else if (e.key === "x") {
+        const item = visible[activeRow];
+        if (item.autoApproveReady) toggle(item.id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  function toggle(id: number) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function onSort(key: SortKey) {
+    setSort((s) =>
+      s.key === key
+        ? s.dir === -1
+          ? { key: "attention", dir: 1 }
+          : { key, dir: -1 }
+        : { key, dir: key === "company" || key === "sector" ? 1 : -1 },
+    );
+  }
+
+  async function approveSelected() {
+    const ids = selectedReady.map((i) => i.id);
+    setNotice(null);
+    try {
+      const result = await bulkApprove(ids, underwriter);
+      setSelected(new Set());
+      setConfirming(false);
+      setNotice({
+        kind: "ok",
+        text: `Approved ${result.approved.length} case${result.approved.length === 1 ? "" : "s"} at the suggested price.${
+          result.skipped.length ? ` ${result.skipped.length} skipped: no longer auto-approve ready.` : ""
+        }`,
+      });
+      startTransition(() => router.refresh());
+    } catch (err) {
+      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Bulk approve failed" });
+    }
+  }
+
+  const clearFilters = () => {
+    setQuery("");
+    setBand("all");
+    setSector("all");
+    setStatus("open");
+  };
+
+  return (
+    <div className={clsx(isPending && "opacity-70 transition-opacity")}>
+      {/* At a glance */}
+      <section aria-label="Queue summary" className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Pending" value={stats.pending} hint="awaiting a decision" />
+        <Stat label="Needs thought" value={stats.needsThought} hint="High, Refer, conflicts or missing docs" />
+        <Stat label="Auto-approve ready" value={stats.ready} hint="Low risk, complete, no conflicts" />
+        <Stat label="Referred" value={stats.referred} hint="with a senior underwriter" />
+      </section>
+
+      {/* Toolbar */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <label className="relative">
+          <span className="sr-only">Search companies</span>
+          <input
+            ref={searchRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search company or sector"
+            className="h-8 w-60 rounded-md border border-line-strong bg-surface px-2.5 pr-7 placeholder:text-ink-3 focus:border-ink focus:outline-none"
+          />
+          <kbd className="pointer-events-none absolute top-1.5 right-2 rounded border border-line px-1 text-[10px] text-ink-3">
+            /
+          </kbd>
+        </label>
+
+        <div role="group" aria-label="Filter by band" className="flex items-center rounded-md border border-line-strong bg-surface p-0.5">
+          <FilterChip active={band === "all"} onClick={() => setBand("all")}>
+            All <span className="text-ink-3">{statusFiltered.length}</span>
+          </FilterChip>
+          {BANDS.map((b) => (
+            <FilterChip key={b} active={band === b} onClick={() => setBand(band === b ? "all" : b)}>
+              {b} <span className="text-ink-3">{bandCounts[b] ?? 0}</span>
+            </FilterChip>
+          ))}
+        </div>
+
+        <Select label="Status" value={status} onChange={(v) => setStatus(v as StatusFilter)}>
+          {STATUS_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </Select>
+        <Select label="Sector" value={sector} onChange={setSector}>
+          <option value="all">All sectors</option>
+          {SECTORS.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </Select>
+        {filtersActive && (
+          <button type="button" onClick={clearFilters} className="h-8 px-2 text-ink-2 underline-offset-2 hover:underline">
+            Clear filters
+          </button>
+        )}
+
+        <div className="ml-auto flex items-center gap-2">
+          {ready.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setSelected(selectedReady.length === ready.length ? new Set() : new Set(ready.map((i) => i.id)))
+              }
+              className="h-8 rounded-md border border-line-strong bg-surface px-3 hover:bg-canvas"
+            >
+              {selectedReady.length === ready.length ? "Clear selection" : `Select ${ready.length} ready`}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={selectedReady.length === 0}
+            onClick={() => setConfirming(true)}
+            className="h-8 rounded-md bg-ink px-3 font-medium text-white disabled:cursor-not-allowed disabled:opacity-30"
+          >
+            Approve {selectedReady.length || ""} selected
+          </button>
+        </div>
+      </div>
+
+      {confirming && selectedReady.length > 0 && (
+        <div role="alertdialog" aria-label="Confirm bulk approval" className="mb-3 flex items-center gap-3 rounded-lg border border-line-strong bg-surface px-4 py-3">
+          <p className="flex-1">
+            Approve <strong>{selectedReady.length}</strong> low-risk case{selectedReady.length === 1 ? "" : "s"} at their
+            suggested premiums, totalling{" "}
+            <strong>{formatGbp(selectedReady.reduce((s, i) => s + i.premium, 0))}</strong>? Each is logged as approved by{" "}
+            {underwriter}.
+          </p>
+          <button type="button" onClick={() => setConfirming(false)} className="h-8 rounded-md px-3 hover:bg-canvas">
+            Cancel
+          </button>
+          <button type="button" onClick={approveSelected} className="h-8 rounded-md bg-ink px-3 font-medium text-white">
+            Approve {selectedReady.length}
+          </button>
+        </div>
+      )}
+
+      {notice && (
+        <p
+          role="status"
+          className={clsx(
+            "mb-3 rounded-md px-3 py-2",
+            notice.kind === "ok" ? "bg-low-soft text-low" : "bg-refer-soft text-refer",
+          )}
+        >
+          {notice.text}
+        </p>
+      )}
+
+      {/* Table */}
+      <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+        <table className="w-full border-collapse text-left">
+          <thead className="border-b border-line text-[11px] tracking-wide text-ink-3 uppercase">
+            <tr>
+              <th className="w-9 py-2 pl-4">
+                <span className="sr-only">Select</span>
+              </th>
+              <SortHeader label="Company" k="company" sort={sort} onSort={onSort} />
+              <SortHeader label="Sector" k="sector" sort={sort} onSort={onSort} />
+              <SortHeader label="Staff" k="headcount" sort={sort} onSort={onSort} align="right" />
+              <SortHeader label="Revenue" k="revenueGbp" sort={sort} onSort={onSort} align="right" />
+              <SortHeader label="Risk score" k="score" sort={sort} onSort={onSort} />
+              <SortHeader label="Premium" k="premium" sort={sort} onSort={onSort} align="right" />
+              <SortHeader label="Documents" k="docs" sort={sort} onSort={onSort} />
+              <th className="py-2 pr-4 font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map((item, idx) => (
+              <tr
+                key={item.id}
+                ref={(el) => {
+                  rowRefs.current[idx] = el;
+                }}
+                onClick={() => router.push(`/cases/${item.id}`)}
+                className={clsx(
+                  "group cursor-pointer border-b border-line last:border-0 hover:bg-canvas",
+                  idx === activeRow && "bg-canvas shadow-[inset_2px_0_0_var(--color-ink)]",
+                )}
+              >
+                <td className="py-2 pl-4" onClick={(e) => e.stopPropagation()}>
+                  {item.autoApproveReady ? (
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${item.company} for bulk approval`}
+                      checked={selected.has(item.id)}
+                      onChange={() => toggle(item.id)}
+                      className="size-3.5 accent-ink"
+                    />
+                  ) : null}
+                </td>
+                <td className="py-2 pr-3">
+                  <Link
+                    href={`/cases/${item.id}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="font-medium text-ink hover:underline"
+                  >
+                    {item.company}
+                  </Link>
+                  {item.autoApproveReady && (
+                    <span className="ml-2 rounded bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-low ring-1 ring-line">
+                      ✓ Auto-approve ready
+                    </span>
+                  )}
+                </td>
+                <td className="py-2 pr-3 text-ink-2">{item.sector}</td>
+                <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{formatInt(item.headcount)}</td>
+                <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{formatGbpShort(item.revenueGbp)}</td>
+                <td className="py-1.5 pr-3">
+                  <div className="flex items-center gap-2">
+                    <ScoreGauge score={item.score} size={38} />
+                    <BandBadge band={item.band} />
+                  </div>
+                </td>
+                <td className="py-2 pr-3 text-right font-medium tabular-nums">{formatGbp(item.premium)}</td>
+                <td className="py-2 pr-3">
+                  <DocsCell item={item} />
+                </td>
+                <td className="py-2 pr-4">
+                  <StatusPill status={item.status} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {visible.length === 0 && (
+          <div className="px-6 py-16 text-center">
+            {items.length === 0 ? (
+              <>
+                <p className="font-medium">The queue is empty</p>
+                <p className="mt-1 text-ink-2">No applications have come in yet. Run the seed script to load demo data.</p>
+              </>
+            ) : status === "open" && statusFiltered.length === 0 ? (
+              <>
+                <p className="font-medium">Queue cleared</p>
+                <p className="mt-1 text-ink-2">Every application has a decision. Nice work.</p>
+              </>
+            ) : (
+              <>
+                <p className="font-medium">No cases match these filters</p>
+                <button type="button" onClick={clearFilters} className="mt-2 text-ink-2 underline underline-offset-2">
+                  Clear filters
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      <p className="mt-3 text-[11px] text-ink-3">
+        Sorted by what needs attention first. Keys: <Kbd>j</Kbd> <Kbd>k</Kbd> move, <Kbd>Enter</Kbd> open,{" "}
+        <Kbd>x</Kbd> select a ready case, <Kbd>/</Kbd> search.
+      </p>
+    </div>
+  );
+}
+
+function DocsCell({ item }: { item: QueueItem }) {
+  const missing = item.missingDocuments.length;
+  if (missing === 0 && item.conflictCount === 0) {
+    return <span className="text-ink-3">Complete</span>;
+  }
+  return (
+    <div className="flex flex-col gap-0.5 text-[12px]">
+      {missing > 0 && (
+        <span className="font-medium text-ink" title={`Missing: ${item.missingDocuments.join(", ")}`}>
+          {missing} missing
+        </span>
+      )}
+      {item.conflictCount > 0 && (
+        <span className="font-medium text-high">
+          ⚠ {item.conflictCount} conflict{item.conflictCount === 1 ? "" : "s"}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Stat({ label, value, hint }: { label: string; value: number; hint: string }) {
+  return (
+    <div className="rounded-lg border border-line bg-surface px-4 py-3">
+      <div className="text-[11px] tracking-wide text-ink-3 uppercase">{label}</div>
+      <div className="mt-0.5 flex items-baseline gap-2">
+        <span className="text-xl font-semibold tabular-nums">{value}</span>
+        <span className="truncate text-[11px] text-ink-3">{hint}</span>
+      </div>
+    </div>
+  );
+}
+
+function FilterChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={clsx(
+        "h-7 rounded px-2.5 whitespace-nowrap",
+        active ? "bg-ink text-white [&_span]:text-white/60" : "text-ink-2 hover:bg-canvas",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Select({
+  label,
+  value,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="flex items-center">
+      <span className="sr-only">{label}</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-8 rounded-md border border-line-strong bg-surface px-2 text-ink focus:border-ink focus:outline-none"
+      >
+        {children}
+      </select>
+    </label>
+  );
+}
+
+function SortHeader({
+  label,
+  k,
+  sort,
+  onSort,
+  align = "left",
+}: {
+  label: string;
+  k: SortKey;
+  sort: { key: SortKey; dir: 1 | -1 };
+  onSort: (k: SortKey) => void;
+  align?: "left" | "right";
+}) {
+  const active = sort.key === k;
+  return (
+    <th
+      className={clsx("py-2 pr-3 font-medium", align === "right" && "text-right")}
+      aria-sort={active ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
+    >
+      <button type="button" onClick={() => onSort(k)} className={clsx("uppercase hover:text-ink", active && "text-ink")}>
+        {label}
+        <span aria-hidden className="ml-0.5 inline-block w-2">
+          {active ? (sort.dir === 1 ? "↑" : "↓") : ""}
+        </span>
+      </button>
+    </th>
+  );
+}
+
+function Kbd({ children }: { children: React.ReactNode }) {
+  return <kbd className="rounded border border-line bg-surface px-1 font-mono text-[10px]">{children}</kbd>;
+}

@@ -1,0 +1,24 @@
+# dependencies
+node_modules/
+
+# secrets: never commit real env files
+.env
+.env.*
+!.env.example
+
+# build output
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+next-env.d.ts
+
+# generated data and uploads
+backend/storage/
+
+# logs and OS noise
+npm-debug.log*
+.DS_Store
+.vercel
+coverage/

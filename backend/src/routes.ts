@@ -1,0 +1,340 @@
+import { Router, type Request, type Response } from "express";
+import multer from "multer";
+import { and, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
+import {
+  APPLICATION_STATUSES,
+  BANDS,
+  DECISION_ACTIONS,
+  DOCUMENT_KINDS,
+  findConflicts,
+  scoreApplication,
+  type ApplicationStatus,
+  type DecisionAction,
+} from "@uwq/shared";
+import { db } from "./db/client";
+import {
+  applications,
+  decisions,
+  documents,
+  historicalClaims,
+  historicalPolicies,
+  type ApplicationRow,
+} from "./db/schema";
+import { factsOf, findComparables, sortByAttention, toCaseDetail, toQueueItem } from "./lib/cases";
+import { extractFacts, extractionProvider } from "./lib/extraction";
+import { renderQuestionnaire } from "./lib/forms";
+import { readStoredFile, resolveStoragePath, safeFilename, saveFile } from "./lib/storage";
+
+export const router = Router();
+
+class HttpError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public details?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+const idParam = z.coerce.number().int().positive();
+
+async function loadApplication(rawId: unknown): Promise<ApplicationRow> {
+  const parsed = idParam.safeParse(rawId);
+  if (!parsed.success) throw new HttpError(400, "Invalid application id");
+  const [app] = await db.select().from(applications).where(eq(applications.id, parsed.data));
+  if (!app) throw new HttpError(404, "Application not found");
+  return app;
+}
+
+// ---------------------------------------------------------------------------
+// Queue
+
+const queueQuery = z.object({
+  band: z.enum(BANDS as [string, ...string[]]).optional(),
+  status: z.enum(APPLICATION_STATUSES).optional(),
+  sector: z.string().min(1).optional(),
+  q: z.string().trim().min(1).optional(),
+});
+
+router.get("/applications", async (req: Request, res: Response) => {
+  const filters = queueQuery.safeParse(req.query);
+  if (!filters.success) throw new HttpError(400, "Invalid filters", z.flattenError(filters.error));
+  const { band, status, sector, q } = filters.data;
+
+  const [apps, docs] = await Promise.all([
+    db.select().from(applications),
+    db.select().from(documents),
+  ]);
+  const docsByApp = Map.groupBy(docs, (d) => d.applicationId);
+
+  // 40 rows: score in memory with the shared function, then filter on the computed band.
+  let items = apps.map((a) => toQueueItem(a, docsByApp.get(a.id) ?? []));
+  if (band) items = items.filter((i) => i.band === band);
+  if (status) items = items.filter((i) => i.status === status);
+  if (sector) items = items.filter((i) => i.sector === sector);
+  if (q) {
+    const needle = q.toLowerCase();
+    items = items.filter(
+      (i) => i.company.toLowerCase().includes(needle) || i.sector.toLowerCase().includes(needle),
+    );
+  }
+  res.json({ items: sortByAttention(items) });
+});
+
+// ---------------------------------------------------------------------------
+// Case
+
+router.get("/applications/:id", async (req, res) => {
+  const app = await loadApplication(req.params.id);
+  const [docs, decisionRows] = await Promise.all([
+    db.select().from(documents).where(eq(documents.applicationId, app.id)),
+    db.select().from(decisions).where(eq(decisions.applicationId, app.id)),
+  ]);
+  res.json(toCaseDetail(app, docs, decisionRows));
+});
+
+router.get("/applications/:id/comparables", async (req, res) => {
+  const app = await loadApplication(req.params.id);
+  const [policies, claims] = await Promise.all([
+    db.select().from(historicalPolicies),
+    db.select().from(historicalClaims),
+  ]);
+  res.json(findComparables(app, policies, claims));
+});
+
+// ---------------------------------------------------------------------------
+// Decisions
+
+const decisionBody = z
+  .object({
+    action: z.enum(DECISION_ACTIONS),
+    reason: z.string().trim().max(2000).optional(),
+    adjustedPremium: z.number().int().positive().max(10_000_000).optional(),
+    decidedBy: z.string().trim().min(1).max(80),
+  })
+  .superRefine((body, ctx) => {
+    if ((body.action === "adjust" || body.action === "decline") && (body.reason ?? "").length < 5) {
+      ctx.addIssue({ code: "custom", path: ["reason"], message: "A reason of at least 5 characters is required" });
+    }
+    if (body.action === "adjust" && body.adjustedPremium === undefined) {
+      ctx.addIssue({ code: "custom", path: ["adjustedPremium"], message: "An adjusted premium is required" });
+    }
+  });
+
+const STATUS_AFTER: Record<DecisionAction, ApplicationStatus> = {
+  approve: "approved",
+  adjust: "approved",
+  refer: "referred",
+  decline: "declined",
+};
+
+/** Approved and declined cases are final; pending and referred cases can be decided. */
+const DECIDABLE: ApplicationStatus[] = ["pending", "referred"];
+
+router.post("/applications/:id/decision", async (req, res) => {
+  const body = decisionBody.safeParse(req.body);
+  if (!body.success) throw new HttpError(400, "Invalid decision", z.flattenError(body.error));
+  const app = await loadApplication(req.params.id);
+  if (!DECIDABLE.includes(app.status)) {
+    throw new HttpError(409, `This case is already ${app.status}`);
+  }
+
+  const { action, reason, adjustedPremium, decidedBy } = body.data;
+  // The stored price always comes from the shared scoring function, never from the client.
+  const suggested = scoreApplication(factsOf(app)).premium;
+  const finalPremium = action === "approve" ? suggested : action === "adjust" ? adjustedPremium! : null;
+
+  const decision = await db.transaction(async (tx) => {
+    const updated = await tx
+      .update(applications)
+      .set({ status: STATUS_AFTER[action] })
+      .where(and(eq(applications.id, app.id), inArray(applications.status, DECIDABLE)))
+      .returning({ id: applications.id });
+    if (updated.length === 0) throw new HttpError(409, "This case was decided by someone else");
+    const [row] = await tx
+      .insert(decisions)
+      .values({ applicationId: app.id, action, finalPremium, reason: reason || null, decidedBy })
+      .returning();
+    return row;
+  });
+  res.status(201).json(decision);
+});
+
+const bulkBody = z.object({
+  ids: z.array(z.number().int().positive()).min(1).max(100),
+  decidedBy: z.string().trim().min(1).max(80),
+});
+
+/** Approve at the suggested price, but only cases that are still auto-approve ready. */
+router.post("/applications/bulk-approve", async (req, res) => {
+  const body = bulkBody.safeParse(req.body);
+  if (!body.success) throw new HttpError(400, "Invalid request", z.flattenError(body.error));
+  const { ids, decidedBy } = body.data;
+
+  const [apps, docs] = await Promise.all([
+    db.select().from(applications).where(inArray(applications.id, ids)),
+    db.select().from(documents).where(inArray(documents.applicationId, ids)),
+  ]);
+  const docsByApp = Map.groupBy(docs, (d) => d.applicationId);
+  const ready = apps
+    .map((a) => toQueueItem(a, docsByApp.get(a.id) ?? []))
+    .filter((i) => i.autoApproveReady);
+
+  const approved: number[] = [];
+  await db.transaction(async (tx) => {
+    for (const item of ready) {
+      const updated = await tx
+        .update(applications)
+        .set({ status: "approved" })
+        .where(and(eq(applications.id, item.id), eq(applications.status, "pending")))
+        .returning({ id: applications.id });
+      if (updated.length === 0) continue;
+      await tx.insert(decisions).values({
+        applicationId: item.id,
+        action: "approve",
+        finalPremium: item.premium,
+        reason: "Bulk approved: low risk, documents complete, no conflicts",
+        decidedBy,
+      });
+      approved.push(item.id);
+    }
+  });
+  res.json({ approved, skipped: ids.filter((id) => !approved.includes(id)) });
+});
+
+// ---------------------------------------------------------------------------
+// Quote preview (the browser normally runs the same function locally)
+
+const previewBody = z.object({
+  sector: z.string().min(1),
+  headcount: z.number().int().nonnegative(),
+  recordsHeld: z.number().int().nonnegative(),
+  mfa: z.boolean(),
+  backupsTested: z.boolean(),
+  incidents3y: z.number().int().nonnegative().max(50),
+  certified: z.boolean(),
+  coverLimit: z.number().int().positive(),
+  excess: z.number().int().nonnegative(),
+});
+
+router.post("/quote/preview", (req, res) => {
+  const body = previewBody.safeParse(req.body);
+  if (!body.success) throw new HttpError(400, "Invalid facts", z.flattenError(body.error));
+  res.json(scoreApplication(body.data));
+});
+
+// ---------------------------------------------------------------------------
+// Documents
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+});
+
+async function runExtraction(documentId: number): Promise<void> {
+  const [doc] = await db.select().from(documents).where(eq(documents.id, documentId));
+  if (!doc) return;
+  try {
+    const bytes = await readStoredFile(doc.storageUrl);
+    const facts = await extractFacts(bytes);
+    const [app] = await db.select().from(applications).where(eq(applications.id, doc.applicationId));
+    const conflicts = app ? findConflicts(factsOf(app), facts) : [];
+    await db
+      .update(documents)
+      .set({
+        extractedJson: facts,
+        extractionStatus: conflicts.length > 0 ? "needs_review" : "done",
+        extractionError: null,
+      })
+      .where(eq(documents.id, documentId));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Extraction failed";
+    console.error(`Extraction failed for document ${documentId}:`, err);
+    await db
+      .update(documents)
+      .set({ extractionStatus: "failed", extractionError: message.slice(0, 500) })
+      .where(eq(documents.id, documentId));
+  }
+}
+
+router.post("/applications/:id/documents", upload.single("file"), async (req, res) => {
+  const app = await loadApplication(req.params.id);
+  const kind = z.enum(DOCUMENT_KINDS).safeParse(req.body?.kind);
+  if (!kind.success) throw new HttpError(400, "kind must be proposal or questionnaire");
+  const file = req.file;
+  if (!file) throw new HttpError(400, "Attach a PDF in the 'file' field");
+  const isPdf = file.buffer.subarray(0, 5).toString("latin1") === "%PDF-";
+  if (!isPdf) throw new HttpError(415, "Only PDF files are accepted");
+
+  const filename = safeFilename(file.originalname);
+  const storageUrl = `uploads/${app.id}/${Date.now()}-${filename}`;
+  await saveFile(storageUrl, file.buffer);
+  const [doc] = await db
+    .insert(documents)
+    .values({ applicationId: app.id, filename, kind: kind.data, storageUrl, extractionStatus: "pending" })
+    .returning();
+
+  // Extraction runs after the response; the client polls the case for the status.
+  void runExtraction(doc.id);
+  res.status(201).json({ id: doc.id, extractionStatus: doc.extractionStatus, provider: extractionProvider() });
+});
+
+router.post("/documents/:id/retry", async (req, res) => {
+  const id = idParam.parse(req.params.id);
+  const [doc] = await db
+    .update(documents)
+    .set({ extractionStatus: "pending", extractionError: null })
+    .where(eq(documents.id, id))
+    .returning();
+  if (!doc) throw new HttpError(404, "Document not found");
+  void runExtraction(doc.id);
+  res.status(202).json({ id: doc.id, extractionStatus: "pending" });
+});
+
+router.get("/documents/:id/file", async (req, res) => {
+  const id = idParam.safeParse(req.params.id);
+  if (!id.success) throw new HttpError(400, "Invalid document id");
+  const [doc] = await db.select().from(documents).where(eq(documents.id, id.data));
+  if (!doc) throw new HttpError(404, "Document not found");
+  res.setHeader("Content-Disposition", `inline; filename="${doc.filename}"`);
+  res.type("application/pdf").sendFile(resolveStoragePath(doc.storageUrl));
+});
+
+/**
+ * Demo helper: a security questionnaire for this case that contradicts the
+ * proposal form on MFA (and backups), to show the conflict flag.
+ */
+router.get("/applications/:id/sample-questionnaire", async (req, res) => {
+  const app = await loadApplication(req.params.id);
+  const pdf = await renderQuestionnaire({
+    company: app.company,
+    mfa: !app.mfa,
+    backupsTested: req.query.backups === "flip" ? !app.backupsTested : app.backupsTested,
+    incidents3y: app.incidents3y,
+    certified: app.certified,
+  });
+  const name = `${safeFilename(app.company)}-security-questionnaire.pdf`;
+  res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+  res.type("application/pdf").send(pdf);
+});
+
+// ---------------------------------------------------------------------------
+
+export function errorHandler(err: unknown, _req: Request, res: Response, _next: () => void) {
+  if (err instanceof HttpError) {
+    res.status(err.status).json({ error: err.message, details: err.details });
+    return;
+  }
+  if (err instanceof multer.MulterError) {
+    res.status(err.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: err.message });
+    return;
+  }
+  if (err instanceof z.ZodError) {
+    res.status(400).json({ error: "Invalid request", details: z.flattenError(err) });
+    return;
+  }
+  console.error(err);
+  res.status(500).json({ error: "Something went wrong on the server" });
+}

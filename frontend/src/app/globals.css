@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+/*
+ * Calm, neutral UI. Colour is reserved for risk: the four band colours are
+ * the only hues on screen, and every use pairs colour with text.
+ */
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  --color-canvas: #f7f7f5;
+  --color-surface: #ffffff;
+  --color-line: #e7e5e0;
+  --color-line-strong: #d6d3cc;
+  --color-ink: #1c1b19;
+  --color-ink-2: #57534e;
+  --color-ink-3: #8a857d;
+
+  --color-low: #2f7d5b;
+  --color-low-soft: #e6f2ec;
+  --color-medium: #a86a10;
+  --color-medium-soft: #fbf0dc;
+  --color-high: #c2510c;
+  --color-high-soft: #fde9dc;
+  --color-refer: #b42335;
+  --color-refer-soft: #fbe4e7;
+}
+
+html {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: var(--font-sans), system-ui, sans-serif;
+  font-feature-settings: "tnum" 1, "cv11" 1;
+}
+
+/* Visible keyboard focus everywhere. */
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Range inputs: neutral track, dark thumb. */
+input[type="range"] {
+  accent-color: var(--color-ink);
+}
