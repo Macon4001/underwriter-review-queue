@@ -12,11 +12,11 @@ import { Toast, type ToastData } from "@/components/Toast";
 import { BulkApproveDialog } from "./BulkApproveDialog";
 import { SelectionBar } from "./SelectionBar";
 import { bulkApprove, undoBulkApprove } from "@/lib/client-api";
-import { formatGbp, formatGbpShort, formatInt } from "@/lib/format";
+import { formatAge, formatDateTime, formatGbp, formatGbpShort, formatInt } from "@/lib/format";
 import { useUnderwriter } from "@/lib/underwriter";
 
 type StatusFilter = "open" | "pending" | "referred" | "approved" | "declined" | "all";
-type SortKey = "attention" | "company" | "sector" | "headcount" | "revenueGbp" | "score" | "premium" | "docs";
+type SortKey = "attention" | "company" | "sector" | "headcount" | "revenueGbp" | "score" | "coverLimit" | "premium" | "docs" | "createdAt";
 
 const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
   { value: "open", label: "Open (pending + referred)" },
@@ -162,7 +162,7 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
         ? s.dir === -1
           ? { key: "attention", dir: 1 }
           : { key, dir: -1 }
-        : { key, dir: key === "company" || key === "sector" ? 1 : -1 },
+        : { key, dir: key === "company" || key === "sector" || key === "createdAt" ? 1 : -1 },
     );
   }
 
@@ -276,6 +276,11 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
           >
             {item.company}
           </Link>
+          {item.status !== "pending" && (
+            <span className="ml-2 align-middle">
+              <StatusPill status={item.status} />
+            </span>
+          )}
         </td>
         <td className="py-2 pr-3 text-ink-2">{item.sector}</td>
         <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{formatInt(item.headcount)}</td>
@@ -286,12 +291,20 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
             <BandBadge band={item.band} />
           </div>
         </td>
-        <td className="py-2 pr-3 text-right font-medium tabular-nums">{formatGbp(item.premium)}</td>
+        <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{formatGbpShort(item.coverLimit)}</td>
+        <td className="py-2 pr-3 text-right tabular-nums">
+          <div className="font-medium">{formatGbp(item.premium)}</div>
+          <div className="text-[11px] text-ink-3" title="Premium per £1m of cover, so prices compare across cover limits">
+            {formatGbp(Math.round(item.premium / (item.coverLimit / 1_000_000)))} per £1m
+          </div>
+        </td>
         <td className="py-2 pr-3">
           <DocsCell item={item} />
         </td>
-        <td className="py-2 pr-4">
-          <StatusPill status={item.status} />
+        <td className="py-2 pr-4 whitespace-nowrap text-ink-2">
+          <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)} suppressHydrationWarning>
+            {formatAge(item.createdAt)}
+          </time>
         </td>
       </tr>
     );
@@ -380,16 +393,17 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
               <SortHeader label="Staff" k="headcount" sort={sort} onSort={onSort} align="right" />
               <SortHeader label="Revenue" k="revenueGbp" sort={sort} onSort={onSort} align="right" />
               <SortHeader label="Risk score" k="score" sort={sort} onSort={onSort} />
+              <SortHeader label="Cover" k="coverLimit" sort={sort} onSort={onSort} align="right" />
               <SortHeader label="Premium" k="premium" sort={sort} onSort={onSort} align="right" />
               <SortHeader label="Documents" k="docs" sort={sort} onSort={onSort} />
-              <th className="py-2 pr-4 font-medium">Status</th>
+              <SortHeader label="Received" k="createdAt" sort={sort} onSort={onSort} />
             </tr>
           </thead>
           <tbody>
             {reviewRows.length > 0 && ready.length > 0 && (
               <GroupHeader>
                 <td />
-                <td colSpan={8} className="py-1.5 pr-4">
+                <td colSpan={9} className="py-1.5 pr-4">
                   <span className="font-semibold text-ink">
                     {status === "open" || status === "pending" ? "Needs review" : "Other cases"} ({reviewRows.length})
                   </span>
@@ -408,7 +422,7 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
                     label={allReadySelected ? "Deselect all auto-approve ready cases" : `Select all ${ready.length} auto-approve ready cases`}
                   />
                 </td>
-                <td colSpan={8} className="py-1.5 pr-4">
+                <td colSpan={9} className="py-1.5 pr-4">
                   <button type="button" onClick={toggleAllReady} className="font-semibold text-ink hover:underline">
                     Auto-approve ready ({ready.length})
                   </button>
