@@ -23,14 +23,19 @@
   --color-line-strong: #c6cedc;
   --color-ink: #091f45; /* Doberman Navy */
   --color-ink-2: #46546f;
-  --color-ink-3: #7a859b;
+  --color-ink-3: #5f6a80; /* 4.8:1 on Mist, 5.4:1 on White */
 
-  /* Risk bands (unchanged meaning; Refer is a deep crimson, distinct from Guard Red) */
-  --color-low: #2f7d5b;
+  /* Controls: visible against White (gauge scale 1.6:1, off switch 3.6:1). */
+  --color-gauge-track: #c3cbd9;
+  --color-toggle-off: #7d879b;
+
+  /* Risk bands. Darkened so badge text passes 4.5:1 on its tint and arcs pass 3:1;
+     Refer is a deep crimson, distinct from Guard Red. */
+  --color-low: #276b4d;
   --color-low-soft: #e6f2ec;
-  --color-medium: #a86a10;
+  --color-medium: #8a5507;
   --color-medium-soft: #fbf0dc;
-  --color-high: #c2510c;
+  --color-high: #ad450a;
   --color-high-soft: #fde9dc;
   --color-refer: #a3192f;
   --color-refer-soft: #fbe4e7;
@@ -40,7 +45,7 @@
   --color-select-soft: #dfe6f3;
   --color-select-line: #b6c4dd;
 
-  /* Feedback tones for toasts: light fill, accented border and text. */
+  /* Feedback tones for toasts: white surface, accented border, icon and title. */
   --color-success: #1f6f4c;
   --color-success-soft: #eef8f2;
   --color-success-line: #9fd3b8;

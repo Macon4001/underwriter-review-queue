@@ -2,8 +2,8 @@ import { bandForScore } from "@uwq/shared";
 import { BAND_STYLE } from "@/lib/bands";
 
 /**
- * Semicircle gauge, 0 to 100, in the band colour. Faint ticks mark the band
- * boundaries (30, 55, 75) so the position reads against the bands.
+ * Semicircle gauge, 0 to 100, in the band colour. On larger gauges, ticks mark
+ * the band boundaries (30, 55, 75) so the position reads against the bands.
  */
 export function ScoreGauge({
   score,
@@ -51,7 +51,7 @@ export function ScoreGauge({
       aria-label={label ?? `Risk score ${value} out of 100`}
       className="overflow-visible"
     >
-      <path d={arc} fill="none" stroke="var(--color-line)" strokeWidth={stroke} strokeLinecap="butt" />
+      <path d={arc} fill="none" stroke="var(--color-gauge-track)" strokeWidth={stroke} strokeLinecap="butt" />
       <path
         d={arc}
         fill="none"
@@ -61,13 +61,14 @@ export function ScoreGauge({
         strokeDasharray={`${value} 100`}
         className="transition-[stroke-dasharray,stroke] duration-500 ease-out"
       />
-      {[30, 55, 75].map(tick)}
+      {/* Band boundaries only where there is room; on small gauges they read as a dashed track. */}
+      {size >= 64 && [30, 55, 75].map(tick)}
       {showValue && (
         <text
           x={cx}
           y={cy}
           textAnchor="middle"
-          className="fill-ink font-semibold tabular-nums"
+          className="fill-ink font-bold tabular-nums"
           style={{ fontSize: size * 0.3 }}
         >
           {value}

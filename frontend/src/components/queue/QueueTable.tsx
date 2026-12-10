@@ -282,7 +282,7 @@ export function QueueTable({ items }: { items: QueueItem[] }) {
         <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{formatGbpShort(item.revenueGbp)}</td>
         <td className="py-1.5 pr-3">
           <div className="flex items-center gap-2">
-            <ScoreGauge score={item.score} size={38} />
+            <ScoreGauge score={item.score} size={40} />
             <BandBadge band={item.band} />
           </div>
         </td>
