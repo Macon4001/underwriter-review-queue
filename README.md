@@ -4,6 +4,8 @@ A web app where an underwriter reviews cyber insurance applications from UK star
 
 > Practice project. All data, risk factors and prices are invented and are not real insurance rates.
 
+![The review queue: cases grouped by what needs review, with risk score, cover, premium per £1m, documents and age](docs/screenshots/queue.png)
+
 ## What it does
 
 **Queue**
@@ -24,6 +26,28 @@ A web app where an underwriter reviews cyber insurance applications from UK star
 - **Document conflicts block approval.** Each disagreement shows both values and what each would do to the band and premium. The underwriter keeps the form's value or takes the document's. Taking the document's value updates the case and re-prices it.
 - **Referred cases need a senior underwriter.** An underwriter sees "Awaiting senior decision" and the referral reason; only a senior can approve, adjust or decline.
 - Refer and Decline stay available while approval is blocked. The API enforces all three rules, not just the UI.
+
+## Screenshots
+
+**Bulk approve.** Select the ready cases, then review them before anything is approved. Untick any you are unsure about.
+
+![Review dialog listing 13 low-risk cases with score, cover and premium, and an "Approve 13 cases" button](docs/screenshots/bulk-approve.png)
+
+**Explain and test a price.** Every factor's points, and a what-if that re-prices in the browser. Here switching MFA on takes Willow Health from Refer at £3,360 to High at £2,928.
+
+![Case view for Willow Health with the factor breakdown and the what-if panel showing MFA switched on](docs/screenshots/case-what-if.png)
+
+**Price context.** The premium against the 15 nearest past policies: the median, the middle half, and which of them claimed.
+
+![Price context panel: headline tiles, a strip of comparable premiums with claimed dots in red, the middle-half band and the case marker](docs/screenshots/price-context.png)
+
+**Document conflicts block approval.** Each disagreement shows what either value would do to the band and premium. Both approve buttons stay locked until it is resolved.
+
+![Harbourlight Health: the questionnaire says no MFA, the form says yes; choosing the questionnaire shows a re-price to £7,500, and the approve buttons are locked](docs/screenshots/conflict.png)
+
+**Referred cases wait for a senior underwriter.** The referral reason is shown and the decision buttons are hidden.
+
+![Copperleaf Tutor marked Referred, with an "Awaiting senior decision" bar showing who referred it and why](docs/screenshots/referral.png)
 
 ## How it works
 
