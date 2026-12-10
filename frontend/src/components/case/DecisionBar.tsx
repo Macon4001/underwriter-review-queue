@@ -67,6 +67,10 @@ export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; wha
     );
   }
 
+  // The form and documents disagree: the price may be wrong, so approval waits until each is settled.
+  const blocked = detail.conflictCount > 0;
+  const blockedWhy = blocked ? "The documents disagree with the form. Resolve each conflict in Documents first." : undefined;
+
   const open = (action: DecisionAction) => {
     setError(null);
     setMode(action);
@@ -113,13 +117,20 @@ export function DecisionBar({ detail, whatIfPremium }: { detail: CaseDetail; wha
         <>
           <p className="mr-auto text-ink-2">
             {detail.status === "referred" ? "Referred case: you are deciding as senior underwriter." : "Decide this case."}{" "}
-            {detail.conflictCount > 0 && <span className="font-medium text-high">⚠ Documents disagree with the form.</span>}
-            {detail.missingDocuments.length > 0 && <span className="font-medium text-ink"> Documents missing.</span>}
+            {blocked ? (
+              <a href="#documents" className="font-semibold text-high underline underline-offset-2">
+                ⚠ Resolve {detail.conflictCount} document conflict{detail.conflictCount === 1 ? "" : "s"} to approve
+              </a>
+            ) : (
+              detail.missingDocuments.length > 0 && <span className="font-medium text-ink"> Documents missing.</span>
+            )}
           </p>
-          <ActionButton primary onClick={() => open("approve")}>
+          <ActionButton primary disabled={blocked} title={blockedWhy} onClick={() => open("approve")}>
             Approve · {formatGbp(detail.premium)}
           </ActionButton>
-          <ActionButton onClick={() => open("adjust")}>Approve, adjust price</ActionButton>
+          <ActionButton disabled={blocked} title={blockedWhy} onClick={() => open("adjust")}>
+            Approve, adjust price
+          </ActionButton>
           {detail.status !== "referred" && <ActionButton onClick={() => open("refer")}>Refer</ActionButton>}
           <ActionButton onClick={() => open("decline")}>Decline</ActionButton>
         </>
@@ -210,18 +221,26 @@ function ActionButton({
   children,
   onClick,
   primary = false,
+  disabled = false,
+  title,
 }: {
   children: React.ReactNode;
   onClick: () => void;
   primary?: boolean;
+  disabled?: boolean;
+  title?: string;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
+      title={title}
       className={clsx(
-        "h-9 rounded-md px-3.5 font-medium",
-        primary ? "bg-ink text-white hover:bg-ink/90" : "border border-line-strong bg-surface hover:bg-canvas",
+        "h-9 rounded-md px-3.5 font-medium disabled:cursor-not-allowed",
+        primary
+          ? "bg-ink text-white hover:bg-ink/90 disabled:bg-line-strong disabled:text-ink-2"
+          : "border border-line-strong bg-surface hover:bg-canvas disabled:text-ink-3 disabled:hover:bg-surface",
       )}
     >
       {children}

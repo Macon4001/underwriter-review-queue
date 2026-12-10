@@ -100,8 +100,33 @@ export const historicalClaims = pgTable(
   (t) => [index("claims_policy_idx").on(t.policyId)],
 );
 
+/** An underwriter's call on a form/document disagreement. Taking the document's value also updates the application. */
+export const conflictResolutions = pgTable(
+  "conflict_resolutions",
+  {
+    id: serial("id").primaryKey(),
+    applicationId: integer("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    documentId: integer("document_id").references(() => documents.id, { onDelete: "set null" }),
+    field: text("field").notNull(),
+    choice: text("choice", { enum: ["form", "document"] }).notNull(),
+    formValue: jsonb("form_value").$type<string | number | boolean>().notNull(),
+    documentValue: jsonb("document_value").$type<string | number | boolean>().notNull(),
+    note: text("note"),
+    scoreBefore: integer("score_before").notNull(),
+    scoreAfter: integer("score_after").notNull(),
+    premiumBefore: integer("premium_before").notNull(),
+    premiumAfter: integer("premium_after").notNull(),
+    resolvedBy: text("resolved_by").notNull(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("resolutions_application_idx").on(t.applicationId)],
+);
+
 export type ApplicationRow = typeof applications.$inferSelect;
 export type DocumentRow = typeof documents.$inferSelect;
 export type DecisionRow = typeof decisions.$inferSelect;
 export type PolicyRow = typeof historicalPolicies.$inferSelect;
 export type ClaimRow = typeof historicalClaims.$inferSelect;
+export type ResolutionRow = typeof conflictResolutions.$inferSelect;

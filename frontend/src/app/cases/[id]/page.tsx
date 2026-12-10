@@ -22,5 +22,7 @@ async function CaseData({ params }: { params: PageProps<"/cases/[id]">["params"]
     // Price context is a "should have": the case still renders if it fails.
     getComparables(id).catch(() => null),
   ]);
-  return <CaseView key={detail.id} detail={detail} comparables={comparables} />;
+  // Facts can change (a resolved conflict takes the document's value): remount so the what-if starts from them.
+  const factsKey = [detail.id, detail.mfa, detail.backupsTested, detail.certified, detail.coverLimit, detail.excess, detail.score].join(":");
+  return <CaseView key={factsKey} detail={detail} comparables={comparables} />;
 }

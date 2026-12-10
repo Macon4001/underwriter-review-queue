@@ -86,12 +86,15 @@ npm test        # scoring and conflict tests
 | `GET /api/applications/:id/comparables` | 15 nearest past policies (same sector band, by headcount, score and cover) with claim stats |
 | `POST /api/applications/:id/documents` | Upload a PDF (`file`, `kind`); extraction runs in the background |
 | `POST /api/applications/:id/decision` | `approve`, `adjust`, `refer` or `decline`; a reason is required for adjust and decline |
+| `POST /api/applications/:id/conflicts/resolve` | Settle one form/document disagreement: keep the form value, or take the document's (updates the case and re-prices it) |
 | `POST /api/applications/bulk-approve` | Approve cases that are still auto-approve ready |
 | `POST /api/quote/preview` | Score and price for any set of facts |
 | `POST /api/documents/:id/retry` | Re-run a failed extraction |
 | `GET /api/applications/:id/sample-questionnaire` | Demo helper: a questionnaire PDF that contradicts the form on MFA |
 
 Referred cases can only be approved, adjusted or declined by a senior underwriter; the API returns 403 otherwise. There is no sign-in in this practice project, so the role comes from a demo switch in the profile menu and the API trusts what the browser sends. A real system would take it from the authenticated user.
+
+A case whose documents disagree with the form cannot be approved (the API returns 409) until each disagreement is resolved. Resolving records who chose which value, the note, and the score and premium before and after.
 
 The server always prices approvals with the shared function and never trusts a premium sent by the client. Approved and declined cases are final. A status guard inside the transaction stops two underwriters from deciding the same case twice.
 
